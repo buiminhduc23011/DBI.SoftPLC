@@ -37,7 +37,7 @@ public sealed class RuntimeJournal
                         if (ProtocolJson.Deserialize<RuntimeEvent>(line) is
                             { Level: not null, Action: not null, Message: { Length: <= 2048 } } item) Keep(item);
                     }
-                    catch (JsonException) { /* Dòng cuối dở sau mất điện. */ }
+                    catch (JsonException) { /* Incomplete trailing line after power loss. */ }
                 }
             }
         }

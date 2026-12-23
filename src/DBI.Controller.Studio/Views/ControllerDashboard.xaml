@@ -56,10 +56,10 @@
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button Style="{StaticResource FlatButton}" Command="{Binding Shell.OpenMainBlockCommand}" Content="Mã chính"/>
+                    <Button Style="{StaticResource FlatButton}" Command="{Binding Shell.OpenMainBlockCommand}" Content="Main Block"/>
                     <Button Style="{StaticResource FlatButton}" Command="{Binding Shell.OpenWatchCommand}" Content="Watch"/>
-                    <Button Style="{StaticResource FlatButton}" Command="{Binding Shell.OpenSignalTraceCommand}" Content="Đồ thị tín hiệu" ToolTip="Ghi theo chu kỳ (Ctrl+Shift+T)"/>
-                    <Button Style="{StaticResource FlatButton}" Command="{Binding Shell.OpenDevicesCommand}" Content="Thiết bị"/>
+                    <Button Style="{StaticResource FlatButton}" Command="{Binding Shell.OpenSignalTraceCommand}" Content="Signal Trace" ToolTip="Cycle-by-cycle trace (Ctrl+Shift+T)"/>
+                    <Button Style="{StaticResource FlatButton}" Command="{Binding Shell.OpenDevicesCommand}" Content="Devices"/>
                 </StackPanel>
                 <StackPanel>
                     <TextBlock Text="{Binding ProjectName}" Style="{StaticResource Value}" Margin="0" FontSize="21"/>
@@ -70,7 +70,7 @@
         </StackPanel>
         <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Warn}" Text="{Binding Notice}" Foreground="{DynamicResource SignalBlue}"/>
         <TabControl SelectedIndex="{Binding SelectedTab}" Padding="0,10,0,0">
-            <TabItem Header="Chu kỳ">
+            <TabItem Header="Cycle">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <Grid Margin="0,2,4,0" MinHeight="304">
                         <Grid.RowDefinitions>
@@ -81,13 +81,13 @@
                             <UniformGrid Rows="1" Columns="4">
                                 <Border Style="{StaticResource Metric}" BorderThickness="0">
                                     <StackPanel>
-                                        <TextBlock Style="{StaticResource Caption}" Text="Chu kỳ đặt"/>
+                                        <TextBlock Style="{StaticResource Caption}" Text="Target Cycle"/>
                                         <TextBlock Style="{StaticResource Value}" Text="{Binding TargetPeriod}"/>
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource Metric}">
                                     <StackPanel>
-                                        <TextBlock Style="{StaticResource Caption}" Text="Quét gần nhất · ms"/>
+                                        <TextBlock Style="{StaticResource Caption}" Text="Last Scan · ms"/>
                                         <TextBlock Style="{StaticResource Value}" Foreground="{DynamicResource SignalBlue}"
                                                    Text="{Binding Shell.Online.LastScanMs, StringFormat={}{0:F3}, FallbackValue=—}"/>
                                     </StackPanel>
@@ -101,7 +101,7 @@
                                 </Border>
                                 <Border Style="{StaticResource Metric}">
                                     <StackPanel>
-                                        <TextBlock Style="{StaticResource Caption}" Text="Số vòng quét"/>
+                                        <TextBlock Style="{StaticResource Caption}" Text="Cycle Count"/>
                                         <TextBlock Style="{StaticResource Value}" Text="{Binding Shell.Online.CycleCount, StringFormat={}{0:N0}, FallbackValue=—}"/>
                                     </StackPanel>
                                 </Border>
@@ -110,12 +110,12 @@
                         <Grid Grid.Row="1" Margin="0,12,0,0" MinHeight="134">
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                             <DockPanel>
-                                <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Command="{Binding SaveTraceCommand}" Content="Xuất CSV"/>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Command="{Binding SaveTraceCommand}" Content="Export CSV"/>
                                 <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="{Binding PauseLabel}"
-                                        Command="{Binding ToggleTraceCommand}" ToolTip="Giữ hoặc tiếp tục cập nhật đồ thị. PLC vẫn quét."/>
+                                        Command="{Binding ToggleTraceCommand}" ToolTip="Pause or resume chart updates. PLC continues scanning."/>
                                 <WrapPanel VerticalAlignment="Center">
                                     <TextBlock Text="{Binding TraceSummary}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0"
-                                               ToolTip="P95 thời gian thực thi của các chu kỳ trên đồ thị"/>
+                                               ToolTip="P95 execution time of cycles shown on the chart"/>
                                     <Rectangle Width="14" Height="3" Fill="{DynamicResource SignalBlue}" Margin="0,0,6,0"/>
                                     <TextBlock Text="Scan" Style="{StaticResource Caption}" Margin="0,0,14,0"/>
                                     <Rectangle Width="14" Height="3" Fill="{DynamicResource SignalTeal}" Margin="0,0,6,0"/>
@@ -130,13 +130,13 @@
                             <TextBlock Style="{StaticResource Caption}" Margin="0,2,15,2"
                                        Text="{Binding Shell.Online.MaxJitterMs, StringFormat='Jitter max {0:F3} ms', FallbackValue='Jitter max —'}"/>
                             <TextBlock Style="{StaticResource Caption}" Margin="0,2,15,2"
-                                       Text="{Binding Shell.Online.OverrunCount, StringFormat='Quá hạn {0:N0}', FallbackValue='Quá hạn —'}"/>
+                                       Text="{Binding Shell.Online.OverrunCount, StringFormat='Overruns {0:N0}', FallbackValue='Overruns —'}"/>
                             <TextBlock Style="{StaticResource Caption}" Margin="0,2,15,2"
-                                       Text="{Binding Shell.Online.MissedCycles, StringFormat='Lỡ chu kỳ {0:N0}', FallbackValue='Lỡ chu kỳ —'}"/>
+                                       Text="{Binding Shell.Online.MissedCycles, StringFormat='Missed {0:N0}', FallbackValue='Missed —'}"/>
                         </WrapPanel>
                         <Border Grid.Row="3" BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,1,0,0" Padding="0,9,0,0">
                             <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="Khôi phục bản trước" Command="{Binding Shell.RollbackCommand}"
+                                <Button DockPanel.Dock="Right" Content="Rollback" Command="{Binding Shell.RollbackCommand}"
                                         IsEnabled="{Binding Shell.CanRollback}" Style="{StaticResource FlatButton}"/>
                                 <StackPanel>
                                     <TextBlock Text="{Binding Shell.RevisionSummary}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SignalBlue}" FontWeight="SemiBold"/>
@@ -151,54 +151,54 @@
                     </Grid>
                 </ScrollViewer>
             </TabItem>
-            <TabItem Header="Trạng thái I/O">
+            <TabItem Header="I/O Status">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Top" Style="{StaticResource Caption}" Margin="0,2,0,10"
-                               Text="Tuổi dữ liệu tính từ lần trao đổi I/O thành công gần nhất."/>
+                               Text="Data age since the last successful I/O exchange."/>
                     <DataGrid ItemsSource="{Binding Devices}" Style="{StaticResource Table}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Thiết bị" Binding="{Binding DriverId}" Width="120"/>
-                            <DataGridTextColumn Header="Trạng thái" Binding="{Binding State}" Width="115"/>
-                            <DataGridTextColumn Header="Tuổi · ms" Binding="{Binding AgeMs, StringFormat={}{0:F1}, TargetNullValue=—}" Width="86"/>
+                            <DataGridTextColumn Header="Device" Binding="{Binding DriverId}" Width="120"/>
+                            <DataGridTextColumn Header="State" Binding="{Binding State}" Width="115"/>
+                            <DataGridTextColumn Header="Age · ms" Binding="{Binding AgeMs, StringFormat={}{0:F1}, TargetNullValue=—}" Width="86"/>
                             <DataGridTextColumn Header="I/O · ms" Binding="{Binding DurationMs, StringFormat={}{0:F2}, TargetNullValue=—}" Width="80"/>
-                            <DataGridTextColumn Header="Số lượt" Binding="{Binding Exchanges, StringFormat={}{0:N0}}" Width="86"/>
-                            <DataGridTextColumn Header="Lỗi gần nhất" Binding="{Binding LastError, TargetNullValue=—}" Width="*" MinWidth="160"/>
+                            <DataGridTextColumn Header="Exchanges" Binding="{Binding Exchanges, StringFormat={}{0:N0}}" Width="86"/>
+                            <DataGridTextColumn Header="Last Error" Binding="{Binding LastError, TargetNullValue=—}" Width="*" MinWidth="160"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="Mô phỏng">
+            <TabItem Header="Simulation">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Caption}" Text="{Binding SignalCount}" Margin="6,0,10,0"/>
-                            <Button Command="{Binding PreviousPageCommand}" Content="Trước" Style="{StaticResource FlatButton}"/>
-                            <Button Command="{Binding NextPageCommand}" Content="Sau" Style="{StaticResource FlatButton}"/>
+                            <Button Command="{Binding PreviousPageCommand}" Content="Prev" Style="{StaticResource FlatButton}"/>
+                            <Button Command="{Binding NextPageCommand}" Content="Next" Style="{StaticResource FlatButton}"/>
                         </StackPanel>
-                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Caption}" Text="Lọc" Margin="0,0,8,0"/>
+                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Caption}" Text="Filter" Margin="0,0,8,0"/>
                         <TextBox Text="{Binding SignalFilter, UpdateSourceTrigger=PropertyChanged}" MaxLength="128"
                                  Height="28" MinWidth="90" MaxWidth="300" HorizontalAlignment="Left"
-                                 ToolTip="Tìm theo tên tag, thiết bị hoặc mô tả"/>
+                                 ToolTip="Filter by tag name, device, or comment"/>
                     </DockPanel>
                     <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap"
-                               Text="Ở RUN, chỉ sửa được Input của Simulation khi Studio đồng bộ và đã nhận giá trị."/>
+                               Text="In RUN, Simulation inputs can be edited only when Studio is In Sync and live values are received."/>
                     <DataGrid ItemsSource="{Binding SignalsView}" Style="{StaticResource Table}" RowHeight="37">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Tag" Binding="{Binding Tag.Name}" Width="1.1*" MinWidth="120"/>
-                            <DataGridTextColumn Header="Hướng" Binding="{Binding Tag.Direction}" Width="83"/>
-                            <DataGridTextColumn Header="Giá trị" Binding="{Binding Display}" Width="90"/>
-                            <DataGridTemplateColumn Header="Điều khiển" Width="144">
+                            <DataGridTextColumn Header="Direction" Binding="{Binding Tag.Direction}" Width="83"/>
+                            <DataGridTextColumn Header="Value" Binding="{Binding Display}" Width="90"/>
+                            <DataGridTemplateColumn Header="Control" Width="144">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel HorizontalAlignment="Left" Orientation="Horizontal"
                                                     IsEnabled="{Binding DataContext.Shell.CanWrite, RelativeSource={RelativeSource AncestorType=DataGrid}}">
                                             <StackPanel IsEnabled="{Binding Ready}" Orientation="Horizontal">
-                                            <Button Content="Đổi mức" Style="{StaticResource FlatButton}" CommandParameter="{Binding}"
+                                            <Button Content="Toggle" Style="{StaticResource FlatButton}" CommandParameter="{Binding}"
                                                     Command="{Binding DataContext.SetSignalCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
                                                     Visibility="{Binding CanToggle, Converter={StaticResource VisibleIf}}"/>
                                             <TextBox Width="65" Height="26" Text="{Binding Entry, UpdateSourceTrigger=PropertyChanged}"
                                                      Visibility="{Binding CanEnter, Converter={StaticResource VisibleIf}}"/>
-                                            <Button Content="Ghi" Style="{StaticResource FlatButton}" CommandParameter="{Binding}"
+                                            <Button Content="Write" Style="{StaticResource FlatButton}" CommandParameter="{Binding}"
                                                     Command="{Binding DataContext.SetSignalCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
                                                     Visibility="{Binding CanEnter, Converter={StaticResource VisibleIf}}"/>
                                             </StackPanel>
@@ -206,31 +206,31 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="Thiết bị" Binding="{Binding Tag.Device}" Width="100"/>
-                            <DataGridTextColumn Header="Mô tả" Binding="{Binding Tag.Comment}" Width="*" MinWidth="120"/>
+                            <DataGridTextColumn Header="Device" Binding="{Binding Tag.Device}" Width="100"/>
+                            <DataGridTextColumn Header="Comment" Binding="{Binding Tag.Comment}" Width="*" MinWidth="120"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="Nhật ký">
+            <TabItem Header="Journal">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <Button Content="Làm mới" Command="{Binding RefreshEventsCommand}" IsEnabled="{Binding Shell.StatusBar.IsConnected}" Style="{StaticResource FlatButton}"/>
-                            <Button Content="Xuất CSV" Command="{Binding SaveTraceCommand}" Style="{StaticResource FlatButton}"/>
-                            <Button Content="Báo cáo ZIP" Command="{Binding ExportDiagnosticsCommand}" Style="{StaticResource FlatButton}"
-                                    IsEnabled="{Binding Shell.StatusBar.IsConnected}" ToolTip="Tổng hợp trạng thái Runtime, thiết bị, chu kỳ và sự kiện. Kiểm tra tên dự án, kênh và thiết bị trước khi chia sẻ."/>
+                            <Button Content="Refresh" Command="{Binding RefreshEventsCommand}" IsEnabled="{Binding Shell.StatusBar.IsConnected}" Style="{StaticResource FlatButton}"/>
+                            <Button Content="Export CSV" Command="{Binding SaveTraceCommand}" Style="{StaticResource FlatButton}"/>
+                            <Button Content="Diagnostic ZIP" Command="{Binding ExportDiagnosticsCommand}" Style="{StaticResource FlatButton}"
+                                    IsEnabled="{Binding Shell.StatusBar.IsConnected}" ToolTip="Bundle Runtime status, devices, cycle trace, and events. Review project, pipe, and device names before sharing."/>
                         </StackPanel>
-                        <CheckBox Content="Kèm nội dung lỗi và nhật ký trong ZIP" IsChecked="{Binding IncludeMessages}" VerticalAlignment="Center"
+                        <CheckBox Content="Include error and log messages in ZIP" IsChecked="{Binding IncludeMessages}" VerticalAlignment="Center"
                                   Foreground="{DynamicResource TextPrimary}" IsEnabled="{Binding Shell.StatusBar.IsConnected}"
-                                  ToolTip="Nội dung có thể gồm đường dẫn, địa chỉ, tên tag và giá trị ghi. Mặc định báo cáo ẩn các nội dung này."/>
+                                  ToolTip="Messages may contain paths, addresses, tag names, and written values. Redacted by default."/>
                     </DockPanel>
                     <DataGrid ItemsSource="{Binding Events}" Style="{StaticResource Table}" RowHeight="NaN">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Thời gian" Binding="{Binding Time.LocalDateTime, StringFormat='dd/MM HH:mm:ss'}" Width="125"/>
-                            <DataGridTextColumn Header="Mức" Binding="{Binding Level}" Width="76"/>
-                            <DataGridTextColumn Header="Thao tác" Binding="{Binding Action}" Width="93"/>
-                            <DataGridTextColumn Header="Nội dung" Binding="{Binding Message}" Width="*">
+                            <DataGridTextColumn Header="Time" Binding="{Binding Time.LocalDateTime, StringFormat='dd/MM HH:mm:ss'}" Width="125"/>
+                            <DataGridTextColumn Header="Level" Binding="{Binding Level}" Width="76"/>
+                            <DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="93"/>
+                            <DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="*">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="TextWrapping" Value="Wrap"/>
@@ -242,19 +242,19 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
-            <TabItem Header="Cấu hình">
+            <TabItem Header="Settings">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="2,4,10,8">
-                        <TextBlock Text="Runtime cục bộ" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10"/>
-                        <TextBlock Style="{StaticResource Caption}" Text="Tên kênh Named Pipe"/>
+                        <TextBlock Text="Local Runtime" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                        <TextBlock Style="{StaticResource Caption}" Text="Named Pipe Name"/>
                         <TextBox Style="{StaticResource Field}" Text="{Binding PipeName, UpdateSourceTrigger=PropertyChanged}" MaxLength="100"/>
                         <UniformGrid Rows="2" Columns="2">
                             <StackPanel Margin="0,0,8,0">
-                                <TextBlock Style="{StaticResource Caption}" Text="Chu kỳ quét (ms)"/>
+                                <TextBlock Style="{StaticResource Caption}" Text="Scan Interval (ms)"/>
                                 <TextBox Style="{StaticResource Field}" Text="{Binding ScanMs, UpdateSourceTrigger=PropertyChanged}"/>
                             </StackPanel>
                             <StackPanel Margin="8,0,0,0">
-                                <TextBlock Style="{StaticResource Caption}" Text="Thời hạn I/O (ms)"/>
+                                <TextBlock Style="{StaticResource Caption}" Text="I/O Timeout (ms)"/>
                                 <TextBox Style="{StaticResource Field}" Text="{Binding TimeoutMs, UpdateSourceTrigger=PropertyChanged}"/>
                             </StackPanel>
                             <StackPanel Margin="0,0,8,0">
@@ -262,19 +262,19 @@
                                 <TextBox Style="{StaticResource Field}" Text="{Binding WatchdogMs, UpdateSourceTrigger=PropertyChanged}"/>
                             </StackPanel>
                             <StackPanel Margin="8,0,0,0">
-                                <TextBlock Style="{StaticResource Caption}" Text="Độ nhạy (số lần liên tiếp)"/>
+                                <TextBlock Style="{StaticResource Caption}" Text="Sensitivity (consecutive misses)"/>
                                 <TextBox Style="{StaticResource Field}" Text="{Binding Sensitivity, UpdateSourceTrigger=PropertyChanged}"/>
                             </StackPanel>
                         </UniformGrid>
                         <TextBlock Style="{StaticResource Caption}" Text="{Binding WatchdogHint}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                        <CheckBox IsChecked="{Binding AutoStart}" Content="Cho phép tự chạy lại sau mất điện khi đang RUN"
+                        <CheckBox IsChecked="{Binding AutoStart}" Content="Allow auto-start after power loss when in RUN"
                                   Foreground="{DynamicResource TextPrimary}" Margin="0,2,0,12"/>
                         <TextBlock Style="{StaticResource Caption}" Text="{Binding RetainHint}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                         <TextBlock Style="{StaticResource Caption}" Foreground="{DynamicResource SignalBlue}" Text="{Binding SettingsHint}" TextWrapping="Wrap"/>
                         <WrapPanel Margin="0,12,0,0">
-                            <Button Style="{StaticResource AccentButton}" Height="30" Content="Lưu cấu hình" Command="{Binding Shell.SaveAllCommand}" IsEnabled="{Binding Shell.CanCompile}"/>
-                            <Button Style="{StaticResource FlatButton}" Height="30" Content="Ngắt kết nối" Command="{Binding Shell.DisconnectCommand}" IsEnabled="{Binding Shell.CanDisconnect}"/>
-                            <Button Style="{StaticResource FlatButton}" Height="30" Content="Thoát Runtime" Command="{Binding Shell.ShutdownRuntimeCommand}" IsEnabled="{Binding Shell.CanShutdown}"/>
+                            <Button Style="{StaticResource AccentButton}" Height="30" Content="Save Settings" Command="{Binding Shell.SaveAllCommand}" IsEnabled="{Binding Shell.CanCompile}"/>
+                            <Button Style="{StaticResource FlatButton}" Height="30" Content="Disconnect" Command="{Binding Shell.DisconnectCommand}" IsEnabled="{Binding Shell.CanDisconnect}"/>
+                            <Button Style="{StaticResource FlatButton}" Height="30" Content="Exit Runtime" Command="{Binding Shell.ShutdownRuntimeCommand}" IsEnabled="{Binding Shell.CanShutdown}"/>
                         </WrapPanel>
                     </StackPanel>
                 </ScrollViewer>

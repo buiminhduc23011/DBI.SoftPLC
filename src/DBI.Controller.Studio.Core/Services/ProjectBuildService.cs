@@ -26,14 +26,14 @@ public sealed class ProjectBuildService(IProjectCompiler compiler, IoCodeGenerat
     {
         void Error(string text) => errors.Add(new(IssueSeverity.Error, text));
         if (project.Devices.Any(d => d.Settings.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != d.Settings.Count))
-            Error("Thông số thiết bị trùng tên. Kiểm tra chữ hoa, chữ thường.");
+            Error("Duplicate device setting keys detected. Check capitalization.");
         if (errors.Any(e => e.Severity == IssueSeverity.Error)) return ([], []);
 
         var devices = project.Devices.Select(d => new DeviceSpec(d.Name, d.DriverType,
             new Dictionary<string, string>(d.Settings, StringComparer.OrdinalIgnoreCase))).ToList();
         foreach (var device in devices)
         {
-            if (DriverCatalog.Find(device.DriverType) is null) Error($"Không có driver '{device.DriverType}' cho '{device.Name}'.");
+            if (DriverCatalog.Find(device.DriverType) is null) Error($"Unknown driver '{device.DriverType}' for '{device.Name}'.");
         }
 
         // Memory cần được công bố cho Watch/Force và Write. Bảng định tuyến phía Runtime
@@ -48,12 +48,12 @@ public sealed class ProjectBuildService(IProjectCompiler compiler, IoCodeGenerat
         var errors = new List<ValidationIssue>(ProjectValidator.Validate(project));
         void Error(string text) => errors.Add(new(IssueSeverity.Error, text));
 
-        if (string.IsNullOrWhiteSpace(project.Name) || project.Name.Length > 200) Error("Tên dự án phải có 1–200 ký tự.");
+        if (string.IsNullOrWhiteSpace(project.Name) || project.Name.Length > 200) Error("Project name must be 1–200 characters.");
         var settings = project.Runtime.ToSettings();
         if (settings.Validate() is { } invalid) Error(invalid);
         if (!string.Equals(project.Runtime.TransportType, "NamedPipe", StringComparison.OrdinalIgnoreCase)
             || !new RuntimeConnectionTarget(Host: project.Runtime.Host).IsLocal)
-            Error("Phiên bản này chỉ điều khiển Runtime qua Named Pipe cục bộ.");
+            Error("This version only supports controlling Runtime via a local Named Pipe.");
 
         var (devices, routes) = ValidateIo(project, generator, errors);
         if (errors.Any(e => e.Severity == IssueSeverity.Error)) return new(errors, [], null);
@@ -65,10 +65,10 @@ public sealed class ProjectBuildService(IProjectCompiler compiler, IoCodeGenerat
         foreach (var block in project.Blocks)
         {
             if (!ProjectService.TryResolveBlock(project, block.FileName, out string path))
-                Error($"Đường dẫn khối không hợp lệ · {block.FileName}.");
-            else if (!paths.Add(path)) Error($"Khai báo trùng tệp khối · {block.FileName}.");
-            else if (!File.Exists(path)) Error($"Không tìm thấy tệp khối · {block.FileName}.");
-            else if (new FileInfo(path).Length > ProjectService.MaxSourceBytes) Error($"Khối vượt quá 4 MiB · {block.FileName}.");
+                Error($"Invalid block path · {block.FileName}.");
+            else if (!paths.Add(path)) Error($"Duplicate block file declaration · {block.FileName}.");
+            else if (!File.Exists(path)) Error($"Block file not found · {block.FileName}.");
+            else if (new FileInfo(path).Length > ProjectService.MaxSourceBytes) Error($"Block file exceeds 4 MiB · {block.FileName}.");
             else sources.Add(new(block.FileName, File.ReadAllText(path)));
         }
         if (errors.Any(e => e.Severity == IssueSeverity.Error)) return new(errors, [], null);
@@ -89,7 +89,7 @@ public sealed class ProjectBuildService(IProjectCompiler compiler, IoCodeGenerat
         };
         if (!result.MatchesDisk(project))
         {
-            Error("Tệp khối vừa bị sửa khi đang build. Hãy kiểm tra và build lại.");
+            Error("Block files were modified during build. Review and build again.");
             return new(errors, build.Diagnostics, null);
         }
         return result;

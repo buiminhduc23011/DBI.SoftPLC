@@ -41,7 +41,7 @@ internal sealed class DeviceIoWorker(IHardwareDriver driver, IReadOnlyList<TagRo
         catch (TimeoutException)
         {
             RequestStop();
-            throw new TimeoutException($"'{driver.DriverId}' chưa kết nối hoặc chưa có dữ liệu trong {deadline} ms.");
+            throw new TimeoutException($"'{driver.DriverId}' did not connect or provide initial data within {deadline} ms.");
         }
     }
 
@@ -53,7 +53,7 @@ internal sealed class DeviceIoWorker(IHardwareDriver driver, IReadOnlyList<TagRo
                 driver.ConnectAsync(_stop.Token).GetAwaiter().GetResult();
             _stop.Token.ThrowIfCancellationRequested();
             if (driver.State != ConnectionState.Connected)
-                throw new IOException($"Không thể kết nối '{driver.DriverId}' · {driver.LastError}");
+                throw new IOException($"Unable to connect to '{driver.DriverId}' · {driver.LastError}");
             // Chỉ đọc để nạp ảnh đầu tiên. Chưa được ghi nếu thiết bị khác không sẵn sàng.
             Exchange(write: false);
             _ready.TrySetResult();
@@ -128,7 +128,7 @@ internal sealed class DeviceIoWorker(IHardwareDriver driver, IReadOnlyList<TagRo
             if (_failure is { } failure) throw new IOException($"'{driver.DriverId}' · {failure.Message}", failure);
             if (_stopping) return;
             if (_completedAt == 0 || Stopwatch.GetElapsedTime(_completedAt).TotalMilliseconds > timeoutMs)
-                throw new TimeoutException($"Dữ liệu '{driver.DriverId}' quá hạn {timeoutMs} ms.");
+                throw new TimeoutException($"Data from '{driver.DriverId}' timed out after {timeoutMs} ms.");
             foreach (var tag in _inputs)
             {
                 string name = tag.TagName;
@@ -195,6 +195,6 @@ internal sealed class DeviceIoWorker(IHardwareDriver driver, IReadOnlyList<TagRo
             catch (Exception ex) { failed.Add($"{tag.TagName} · {ex.Message}"); }
         }
         if (failed.Count != 0)
-            throw new IOException($"Không xác nhận được output về 0 trên '{driver.DriverId}' · {string.Join(", ", failed)}");
+            throw new IOException($"Could not confirm outputs reset to 0 on '{driver.DriverId}' · {string.Join(", ", failed)}");
     }
 }

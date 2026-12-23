@@ -111,15 +111,15 @@ public sealed class TaskCardsViewModelTests
         editor.GoTo(21, 16);
         var tof = new TaskCardsViewModel().Instructions.Single(item => item.Code == "TOF");
         Assert.True(editor.TryInsertInstruction(tof, out var reason), reason);
-        Assert.Contains("// Viết logic điều khiển tại đây\n        _tof.Update(false);", editor.Text.ReplaceLineEndings("\n"));
-        var user = NewEditor(source.Replace("Viết logic điều khiển tại đây", "Ghi chú của người dùng"));
+        Assert.Contains("// Write control logic here\n        _tof.Update(false);", editor.Text.ReplaceLineEndings("\n"));
+        var user = NewEditor(source.Replace("Write control logic here", "User comment"));
         user.GoTo(21, 16);
         Assert.False(user.TryInsertInstruction(tof, out _));
         Assert.False(user.IsDirty);
         user.GoTo(1, 1);
         Assert.False(user.TryInsertInstruction(tof, out string hint));
         Assert.Contains("Execute", hint);
-        Assert.Contains("dòng 22", hint);
+        Assert.Contains("line 22", hint);
     }
 
     [Fact]
@@ -198,7 +198,7 @@ public sealed class TaskCardsViewModelTests
         Assert.Equal("CounterDown", card.Name);
         for (int i = 1; i <= 2; ++i)
         {
-            int line = Array.FindIndex(editor.Text.Split('\n'), s => s.Contains("Ví dụ điều khiển")) + 1;
+            int line = Array.FindIndex(editor.Text.Split('\n'), s => s.Contains("Basic control example")) + 1;
             editor.GoTo(line, 1);
             Assert.True(editor.TryInsertInstruction(card, out string reason), reason);
             Assert.True(editor.FocusAtCaret);
@@ -338,10 +338,10 @@ public sealed class TaskCardsViewModelTests
 
         // Code → non-code: nhóm Instructions biến mất
         cards.ShowInstructions = false;
-        Assert.DoesNotContain(cards.Groups, g => g.Title == "Khối lệnh");
+        Assert.DoesNotContain(cards.Groups, g => g.Title == "Instructions");
 
         // non-code → code: nhóm Instructions quay lại
         cards.ShowInstructions = true;
-        Assert.Contains(cards.Groups, g => g.Title == "Khối lệnh");
+        Assert.Contains(cards.Groups, g => g.Title == "Instructions");
     }
 }

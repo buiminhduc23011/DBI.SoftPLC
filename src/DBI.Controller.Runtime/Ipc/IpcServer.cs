@@ -121,8 +121,8 @@ public sealed class IpcServer : IAsyncDisposable
         {
             var refusal = IpcResponse.Failure(
                 "connection",
-                _panelRevision == null ? "Runtime đang phục vụ một Studio khác. Đóng phiên kia rồi kết nối lại."
-                    : "Cửa sổ vận hành của chương trình này đang mở.");
+                _panelRevision == null ? "Runtime is already serving another Studio session. Close the other session and reconnect."
+                    : "The operator panel for this program is already open.");
 
             await IpcFraming.WriteMessageAsync(pipe, ProtocolJson.Serialize(refusal), ct).ConfigureAwait(false);
         }
@@ -181,7 +181,7 @@ public sealed class IpcServer : IAsyncDisposable
                 {
                     await Task.WhenAny(replies).ConfigureAwait(false);
                     replies.RemoveAll(t => t.IsCompletedSuccessfully);
-                    if (replies.Count >= 8) throw new IOException("Không gửi được phản hồi IPC.");
+                    if (replies.Count >= 8) throw new IOException("Failed to send IPC response.");
                 }
                 bool busy = false;
                 if (_handshake)
@@ -226,8 +226,8 @@ public sealed class IpcServer : IAsyncDisposable
                         busy = transition?.IsCompleted == false || stop?.IsCompleted == false || _host.IsTransitioning;
                 }
                 var response = !_handshake && request.Type != CommandType.Handshake
-                    ? IpcResponse.Failure(request.RequestId, "Cần Handshake đúng phiên bản trước khi gửi lệnh.")
-                    : busy ? IpcResponse.Failure(request.RequestId, "Đang xử lý lệnh trước. Hãy kiểm tra trạng thái Runtime.")
+                    ? IpcResponse.Failure(request.RequestId, "A compatible Handshake is required before sending commands.")
+                    : busy ? IpcResponse.Failure(request.RequestId, "Previous command is still in progress. Check Runtime status.")
                     : await HandleAsync(request, ct).ConfigureAwait(false);
                 if (request.Type == CommandType.Handshake) _handshake = response.Ok;
                 bool shutdown = request.Type == CommandType.Shutdown && response.Ok;
@@ -243,7 +243,7 @@ public sealed class IpcServer : IAsyncDisposable
         catch (Exception ex)
         {
             // Studio bị kill giữa chừng là chuyện bình thường — máy phải chạy tiếp, chỉ ghi log.
-            Console.Error.WriteLine($"[ipc] Mất kết nối với Studio: {ex.Message}");
+            Console.Error.WriteLine($"[ipc] Lost connection to Studio: {ex.Message}");
         }
         finally
         {
@@ -275,23 +275,23 @@ public sealed class IpcServer : IAsyncDisposable
                 if (request.Type == CommandType.GetPanelSnapshot)
                 {
                     var query = ProtocolJson.Deserialize<PanelRequest>(request.PayloadJson)
-                        ?? throw new InvalidDataException("Thiếu thông tin giám sát.");
+                        ?? throw new InvalidDataException("Missing monitoring request payload.");
                     return Ok(request, _host.ReadPanel(query, _panelRevision));
                 }
                 if (request.Type is CommandType.Start or CommandType.Reset or CommandType.SetSimulationInput)
                 {
                     var action = ProtocolJson.Deserialize<PanelAction>(request.PayloadJson)
-                        ?? throw new InvalidDataException("Thiếu thông tin phiên vận hành.");
+                        ?? throw new InvalidDataException("Missing operator panel action payload.");
                     await _host.ApplyPanelActionAsync(request.Type, action, _panelRevision).ConfigureAwait(false);
                     return Ok(request, _host.GetStatus());
                 }
                 if (request.Type is not (CommandType.Handshake or CommandType.Stop or CommandType.Shutdown))
-                    return IpcResponse.Failure(request.RequestId, "Lệnh này cần phiên Studio.");
+                    return IpcResponse.Failure(request.RequestId, "This command requires a Studio session.");
             }
             if (request.Type is CommandType.Deploy or CommandType.Start or CommandType.Reset
                 or CommandType.Rollback or CommandType.Shutdown or CommandType.GetDeploymentInfo or CommandType.GetDiagnostics &&
                 (request.Target == null || request.Target.RunId == Guid.Empty))
-                return IpcResponse.Failure(request.RequestId, "Thiếu thông tin xác nhận phiên Runtime.");
+                return IpcResponse.Failure(request.RequestId, "Missing Runtime session target confirmation.");
             return request.Type switch
             {
                 CommandType.Handshake => Handshake(request),
@@ -299,9 +299,9 @@ public sealed class IpcServer : IAsyncDisposable
                 CommandType.GetDiagnostics => Ok(request, _host.GetDiagnostics(request.Target!, _pipeName)),
                 CommandType.GetDeploymentInfo => Ok(request, _host.GetDeploymentInfo(request.Target!)),
                 CommandType.StartTrace => Ok(request, _host.StartTrace(
-                    ProtocolJson.Deserialize<TraceSettings>(request.PayloadJson) ?? throw new InvalidDataException("Thiếu cấu hình ghi."))),
+                    ProtocolJson.Deserialize<TraceSettings>(request.PayloadJson) ?? throw new InvalidDataException("Missing trace settings."))),
                 CommandType.ReadTrace or CommandType.StopTrace => Ok(request, _host.ReadTrace(
-                    (ProtocolJson.Deserialize<TraceQuery>(request.PayloadJson) ?? throw new InvalidDataException("Thiếu mã bản ghi.")).TraceId,
+                    (ProtocolJson.Deserialize<TraceQuery>(request.PayloadJson) ?? throw new InvalidDataException("Missing trace ID.")).TraceId,
                     request.Type == CommandType.StopTrace)),
                 CommandType.GetCycles => Ok(request, _host.GetCycles(
                     ProtocolJson.Deserialize<CycleRequest>(request.PayloadJson) ?? new(Guid.Empty))),
@@ -311,7 +311,7 @@ public sealed class IpcServer : IAsyncDisposable
                 CommandType.Reset => await ChangeStateAsync(request, () => _host.ResetAsync(request.Target)).ConfigureAwait(false),
                 CommandType.Shutdown => _host.TryShutdown(request.Target)
                     ? IpcResponse.Success(request.RequestId)
-                    : IpcResponse.Failure(request.RequestId, "Phải dừng Runtime và xử lý Fault trước khi thoát."),
+                    : IpcResponse.Failure(request.RequestId, "Stop Runtime and clear any Fault before shutting down."),
                 CommandType.GetEvents => Ok(request, _host.Journal.Read()),
                 CommandType.Rollback => await RollbackAsync(request, ct).ConfigureAwait(false),
                 CommandType.SubscribeTags => SubscribeTags(request),
@@ -322,7 +322,7 @@ public sealed class IpcServer : IAsyncDisposable
                 CommandType.ForceTag => await ForceTagAsync(request, ct).ConfigureAwait(false),
                 CommandType.ReleaseAllForces => await ReleaseAllForcesAsync(request, ct).ConfigureAwait(false),
                 CommandType.GetForceList => Ok(request, new ForceListResponse(_host.GetForces().Select(f => new ForceInfo(f.Key, ProtocolJson.Serialize(f.Value))).ToList())),
-                _ => IpcResponse.Failure(request.RequestId, $"Lệnh '{request.Type}' chưa hỗ trợ.")
+                _ => IpcResponse.Failure(request.RequestId, $"Command '{request.Type}' is not supported.")
             };
         }
         catch (Exception ex)
@@ -339,13 +339,13 @@ public sealed class IpcServer : IAsyncDisposable
         var handshake = ProtocolJson.Deserialize<HandshakeRequest>(request.PayloadJson);
 
         if (handshake is null)
-            return IpcResponse.Failure(request.RequestId, "Handshake thiếu payload.");
+            return IpcResponse.Failure(request.RequestId, "Handshake payload is missing.");
 
         if (handshake.ProtocolVersion != ProtocolConstants.ProtocolVersion)
         {
             return IpcResponse.Failure(request.RequestId,
-                $"[{ErrorCodes.ProtocolMismatch}] Studio dùng protocol v{handshake.ProtocolVersion}, " +
-                $"Runtime dùng v{ProtocolConstants.ProtocolVersion}. Cập nhật cho khớp phiên bản.");
+                $"[{ErrorCodes.ProtocolMismatch}] Studio uses protocol v{handshake.ProtocolVersion}, " +
+                $"Runtime uses v{ProtocolConstants.ProtocolVersion}. Update to matching versions.");
         }
 
         string runtimeVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0";
@@ -359,7 +359,7 @@ public sealed class IpcServer : IAsyncDisposable
         var deploy = ProtocolJson.Deserialize<DeployRequest>(request.PayloadJson);
 
         if (deploy is null)
-            return IpcResponse.Failure(request.RequestId, "Deploy thiếu payload.");
+            return IpcResponse.Failure(request.RequestId, "Deploy payload is missing.");
 
         var result = await _host.DeployAsync(deploy, ct, request.Target).ConfigureAwait(false);
         lock (_subscribedTags) _lastPushedValues.Clear();
@@ -374,7 +374,7 @@ public sealed class IpcServer : IAsyncDisposable
         var test = ProtocolJson.Deserialize<TestConnectionRequest>(request.PayloadJson);
 
         if (test?.Device is null)
-            return IpcResponse.Failure(request.RequestId, "TestDeviceConnection thiếu payload.");
+            return IpcResponse.Failure(request.RequestId, "TestDeviceConnection payload is missing.");
 
         // Kết quả test luôn nằm trong payload — lỗi thiết bị không phải lỗi IPC.
         return Ok(request, await _host.TestDeviceConnectionAsync(test, ct).ConfigureAwait(false));
@@ -385,18 +385,18 @@ public sealed class IpcServer : IAsyncDisposable
         var write = ProtocolJson.Deserialize<WriteTagRequest>(request.PayloadJson);
 
         if (write is null)
-            return IpcResponse.Failure(request.RequestId, "WriteTag thiếu payload.");
+            return IpcResponse.Failure(request.RequestId, "WriteTag payload is missing.");
 
-        if (write.RunId == Guid.Empty) return IpcResponse.Failure(request.RequestId, "Thiếu mã lượt RUN.");
+        if (write.RunId == Guid.Empty) return IpcResponse.Failure(request.RequestId, "Missing RUN session ID.");
         var result = request.Type == CommandType.SetSimulationInput
             ? await _host.SetSimulationInputAsync(write, ct).ConfigureAwait(false)
             : await _host.WriteTagAsync(write, ct).ConfigureAwait(false);
 
-        return result.Ok ? Ok(request, result) : IpcResponse.Failure(request.RequestId, result.Error ?? "Ghi tag thất bại.");
+        return result.Ok ? Ok(request, result) : IpcResponse.Failure(request.RequestId, result.Error ?? "Write tag failed.");
     }
 
     private static string FormatError(string? error, string? code) =>
-        string.IsNullOrEmpty(code) ? error ?? "Lỗi không rõ." : $"[{code}] {error}";
+        string.IsNullOrEmpty(code) ? error ?? "Unknown error." : $"[{code}] {error}";
 
     private async Task<IpcResponse> ChangeStateAsync(IpcRequest request, Func<Task> change)
     {
@@ -409,24 +409,24 @@ public sealed class IpcServer : IAsyncDisposable
         var result = await _host.RollbackAsync(ct, request.Target).ConfigureAwait(false);
         lock (_subscribedTags) _lastPushedValues.Clear();
         return result.Ok ? Ok(request, _host.GetStatus())
-            : IpcResponse.Failure(request.RequestId, result.Error ?? "Khôi phục thất bại.");
+            : IpcResponse.Failure(request.RequestId, result.Error ?? "Rollback failed.");
     }
 
     private async Task<IpcResponse> ForceTagAsync(IpcRequest request, CancellationToken ct)
     {
         var force = ProtocolJson.Deserialize<ForceTagRequest>(request.PayloadJson);
-        if (force is null) return IpcResponse.Failure(request.RequestId, "ForceTag thiếu payload.");
-        if (force.RunId == Guid.Empty) return IpcResponse.Failure(request.RequestId, "Thiếu mã lượt RUN.");
+        if (force is null) return IpcResponse.Failure(request.RequestId, "ForceTag payload is missing.");
+        if (force.RunId == Guid.Empty) return IpcResponse.Failure(request.RequestId, "Missing RUN session ID.");
         var result = await _host.ForceTagAsync(force, ct).ConfigureAwait(false);
-        return result.Ok ? Ok(request, result) : IpcResponse.Failure(request.RequestId, result.Error ?? "Force thất bại.");
+        return result.Ok ? Ok(request, result) : IpcResponse.Failure(request.RequestId, result.Error ?? "Force tag failed.");
     }
 
     private async Task<IpcResponse> ReleaseAllForcesAsync(IpcRequest request, CancellationToken ct)
     {
         var payload = ProtocolJson.Deserialize<ReleaseForcesRequest>(request.PayloadJson)
-            ?? throw new InvalidDataException("Thiếu danh sách Force đã xác nhận.");
+            ?? throw new InvalidDataException("Missing confirmed Force list.");
         var result = await _host.ReleaseAllForcesAsync(payload, ct).ConfigureAwait(false);
-        return result.Ok ? Ok(request, result) : IpcResponse.Failure(request.RequestId, result.Error ?? "Gỡ Force thất bại.");
+        return result.Ok ? Ok(request, result) : IpcResponse.Failure(request.RequestId, result.Error ?? "Release Force failed.");
     }
 
     private IpcResponse SubscribeTags(IpcRequest request)
@@ -435,12 +435,12 @@ public sealed class IpcServer : IAsyncDisposable
 
         if (subscribe?.TagNames is not { Count: <= DeviceRules.MaxTags } || subscribe.TagNames.Any(name =>
                 string.IsNullOrWhiteSpace(name) || name.Length > 128 || name.Any(char.IsControl)))
-            return IpcResponse.Failure(request.RequestId, "SubscribeTags thiếu payload.");
+            return IpcResponse.Failure(request.RequestId, "SubscribeTags payload is missing or invalid.");
 
         lock (_subscribedTags)
         {
             if (_subscribedTags.Union(subscribe.TagNames, StringComparer.OrdinalIgnoreCase).Take(DeviceRules.MaxTags + 1).Count() > DeviceRules.MaxTags)
-                return IpcResponse.Failure(request.RequestId, $"Vượt giới hạn {DeviceRules.MaxTags} tag theo dõi.");
+                return IpcResponse.Failure(request.RequestId, $"Exceeded limit of {DeviceRules.MaxTags} subscribed tags.");
             foreach (string tag in subscribe.TagNames)
             {
                 _subscribedTags.Add(tag);
@@ -460,7 +460,7 @@ public sealed class IpcServer : IAsyncDisposable
         var unsubscribe = ProtocolJson.Deserialize<SubscribeTagsRequest>(request.PayloadJson);
 
         if (unsubscribe?.TagNames == null || unsubscribe.TagNames.Any(string.IsNullOrWhiteSpace))
-            return IpcResponse.Failure(request.RequestId, "UnsubscribeTags thiếu danh sách tag.");
+            return IpcResponse.Failure(request.RequestId, "UnsubscribeTags tag list is missing.");
         lock (_subscribedTags)
         {
             foreach (string tag in unsubscribe.TagNames)

@@ -14,7 +14,7 @@ public partial class DeploymentReviewWindow : Window
         if (review.Comparison.ReadOnly)
         {
             ApplyButton.Visibility = Visibility.Collapsed;
-            CancelButton.Content = "Đóng";
+            CancelButton.Content = "Close";
         }
     }
 

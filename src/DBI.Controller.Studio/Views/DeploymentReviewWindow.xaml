@@ -28,28 +28,28 @@
                     </Grid.ColumnDefinitions>
                     <Border Padding="14,10" CornerRadius="5" Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1">
                         <StackPanel>
-                            <TextBlock Text="{Binding Comparison.State, StringFormat='Runtime hiện tại  ·  {0}'}" Style="{StaticResource MutedText}"/>
+                            <TextBlock Text="{Binding Comparison.State, StringFormat='Current Runtime  ·  {0}'}" Style="{StaticResource MutedText}"/>
                             <TextBlock Text="{Binding Comparison.Active}" ToolTip="{Binding Comparison.Target.Revision}" Margin="0,4,0,0"
                                        TextTrimming="CharacterEllipsis" Style="{StaticResource LabelText}" FontSize="15" FontWeight="SemiBold"/>
                         </StackPanel>
                     </Border>
                     <Border Grid.Column="2" Padding="14,10" CornerRadius="5" Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1">
                         <StackPanel>
-                            <TextBlock Text="Bản Build trong Studio" Style="{StaticResource MutedText}"/>
+                            <TextBlock Text="Studio Build" Style="{StaticResource MutedText}"/>
                             <TextBlock Text="{Binding Comparison.Candidate}" ToolTip="{Binding Comparison.Revision}" Margin="0,4,0,0"
                                        TextTrimming="CharacterEllipsis" Style="{StaticResource LabelText}" FontSize="15" FontWeight="SemiBold"/>
                         </StackPanel>
                     </Border>
                 </Grid>
                 <DockPanel Margin="0,14,0,10">
-                    <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding Groups}" SelectedIndex="{Binding Group}" Width="145" Height="30" ToolTip="Nhóm thay đổi"/>
+                    <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding Groups}" SelectedIndex="{Binding Group}" Width="145" Height="30" ToolTip="Change group"/>
                     <TextBlock DockPanel.Dock="Right" Text="{Binding Comparison.Summary}" VerticalAlignment="Center"
                                Style="{StaticResource LabelText}" Margin="14,0,0,0"/>
                     <Grid Margin="10,0,0,0">
                         <TextBox x:Name="Search" Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged, Delay=100}"
                                  Style="{StaticResource SearchBox}" Height="30" MaxLength="128"
-                                 AutomationProperties.Name="Tìm tag, thiết bị hoặc địa chỉ" ToolTip="Tìm tag, thiết bị hoặc địa chỉ"/>
-                        <TextBlock Text="Tìm tag, thiết bị, địa chỉ…" TextTrimming="CharacterEllipsis"
+                                 AutomationProperties.Name="Search tag, device, or address" ToolTip="Search tag, device, or address"/>
+                        <TextBlock Text="Search tag, device, address…" TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center" IsHitTestVisible="False" Margin="9,0">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
@@ -67,13 +67,13 @@
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource FlatButton}" Command="{Binding StopCommand}" Height="34" Padding="14,2"
                             Foreground="{DynamicResource DangerColor}" FontWeight="SemiBold" Margin="0,0,14,0" Content="STOP"
-                            Visibility="{Binding CanStop, Converter={StaticResource BoolToVisibility}}" ToolTip="Dừng Runtime và hủy việc nạp đang xem"/>
-                    <Button Style="{StaticResource FlatButton}" IsCancel="True" Width="84" Height="34" x:Name="CancelButton" Content="Hủy"/>
+                            Visibility="{Binding CanStop, Converter={StaticResource BoolToVisibility}}" ToolTip="Stop Runtime and cancel this deployment"/>
+                    <Button Style="{StaticResource FlatButton}" IsCancel="True" Width="84" Height="34" x:Name="CancelButton" Content="Cancel"/>
                     <Button Style="{StaticResource AccentButton}" Content="{Binding Comparison.Action}" x:Name="ApplyButton"
                             IsEnabled="{Binding CanApply}" Click="Apply" Height="34" Margin="10,0,0,0" Padding="16,3"/>
                 </StackPanel>
-                <Button Content="Xuất CSV" Command="{Binding ExportCommand}" Style="{StaticResource FlatButton}" Height="32" Padding="12,3"
-                        ToolTip="Xuất toàn bộ thay đổi và các dòng Output, RETAIN, kể cả khi có bộ lọc"/>
+                <Button Content="Export CSV" Command="{Binding ExportCommand}" Style="{StaticResource FlatButton}" Height="32" Padding="12,3"
+                        ToolTip="Export all changes, Outputs, and RETAIN tags regardless of filter"/>
                 <TextBlock Text="{Binding Result}" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="12,0,8,0"/>
                 <TextBlock Text="{Binding Notice}" ToolTip="{Binding Notice}" TextTrimming="CharacterEllipsis"
                            Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="4,0"/>
@@ -86,7 +86,7 @@
                             <Setter Property="Text" Value="{Binding Comparison.Warning}"/>
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsCurrent}" Value="False">
-                                    <Setter Property="Text" Value="Trạng thái đã thay đổi hoặc mất kết nối. Đóng cửa sổ và đối chiếu lại trước khi nạp."/>
+                                    <Setter Property="Text" Value="Runtime state changed or disconnected. Close this window and compare again before deploying."/>
                                     <Setter Property="Foreground" Value="{DynamicResource DangerColor}"/>
                                 </DataTrigger>
                             </Style.Triggers>
@@ -99,11 +99,11 @@
                           CanUserDeleteRows="False" IsReadOnly="True" SelectionMode="Single" RowHeight="34"
                           EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="Thao tác" Binding="{Binding Action}" Width="78"/>
-                        <DataGridTextColumn Header="Nhóm" Binding="{Binding Group}" Width="114"/>
-                        <DataGridTextColumn Header="Tên" Binding="{Binding Name}" Width="1*" MinWidth="100" ElementStyle="{StaticResource ValueCell}"/>
+                        <DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="78"/>
+                        <DataGridTextColumn Header="Group" Binding="{Binding Group}" Width="114"/>
+                        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="1*" MinWidth="100" ElementStyle="{StaticResource ValueCell}"/>
                         <DataGridTextColumn Header="Runtime" Binding="{Binding Before}" Width="2*" MinWidth="140" ElementStyle="{StaticResource ValueCell}"/>
-                        <DataGridTextColumn Header="Bản Build" Binding="{Binding After}" Width="2*" MinWidth="140" ElementStyle="{StaticResource ValueCell}"/>
+                        <DataGridTextColumn Header="Build" Binding="{Binding After}" Width="2*" MinWidth="140" ElementStyle="{StaticResource ValueCell}"/>
                     </DataGrid.Columns>
                 </DataGrid>
                 <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Text="{Binding Result}">

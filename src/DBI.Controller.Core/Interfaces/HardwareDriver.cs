@@ -65,7 +65,7 @@ public abstract class HardwareDriver<TClient>(string driverId, string type) : IH
 
     private Task Exchange(IMemoryImage memory, IReadOnlyList<TagRoute> routes, TagDirection direction, CancellationToken ct)
     {
-        if (_client is null) throw new IOException($"'{DriverId}' chưa kết nối.");
+        if (_client is null) throw new IOException($"'{DriverId}' is not connected.");
         if (!ReferenceEquals(_routes, routes))
         {
             _mapped = routes.Select(tag =>
@@ -97,5 +97,5 @@ public abstract class HardwareDriver<TClient>(string driverId, string type) : IH
     }
 
     protected static float Finite(float value) => float.IsFinite(value) ? value :
-        throw new InvalidDataException("Giá trị Real phải hữu hạn.");
+        throw new InvalidDataException("Real value must be finite.");
 }

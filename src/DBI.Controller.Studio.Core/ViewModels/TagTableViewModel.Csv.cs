@@ -47,11 +47,11 @@ public sealed partial class TagTableViewModel
             if (_prompt!.AskCsvPath(name) is not { } path) return;
             var snapshot = _table.Tags.Select(TagCsvRow.From).ToArray();
             char separator = CultureInfo.CurrentCulture.TextInfo.ListSeparator == ";" ? ';' : ',';
-            CsvNotice = "Đang xuất bảng tag…";
+            CsvNotice = "Exporting tag table…";
             await Task.Run(() => TagCsv.Save(path, snapshot, separator));
-            CsvNotice = $"Đã xuất {snapshot.Length:N0} tag · {Path.GetFileName(path)}";
+            CsvNotice = $"Exported {snapshot.Length:N0} tag(s) · {Path.GetFileName(path)}";
         }
-        catch (Exception ex) { CsvError("Xuất CSV", ex); }
+        catch (Exception ex) { CsvError("Export CSV", ex); }
         finally { CsvBusy = false; }
     }
 
@@ -63,26 +63,26 @@ public sealed partial class TagTableViewModel
         try
         {
             if (_prompt!.AskTagCsvToOpen() is not { } path) return;
-            CsvNotice = "Đang kiểm tra bảng tag…";
+            CsvNotice = "Validating tag table…";
             int index = _project.TagTables.IndexOf(_table);
             string snapshot = ProjectService.Snapshot(_project);
             var preview = await Task.Run(() => TagCsv.Preview(snapshot, index, TagCsv.Read(path)));
             if (_disposed) return;
             CheckSnapshot();
-            if (preview.Changes.Count == 0) { CsvNotice = "CSV trùng dữ liệu hiện tại."; return; }
-            if (!_prompt.ConfirmTagImport(preview)) { CsvNotice = "Đã hủy nhập."; return; }
+            if (preview.Changes.Count == 0) { CsvNotice = "CSV matches current table."; return; }
+            if (!_prompt.ConfirmTagImport(preview)) { CsvNotice = "Import cancelled."; return; }
             if (_disposed) return;
             CheckSnapshot();
             ApplyChanges(preview);
-            CsvNotice = $"{preview.Summary} · Chưa lưu";
+            CsvNotice = $"{preview.Summary} · Unsaved";
 
             void CheckSnapshot()
             {
                 if (_project.TagTables.IndexOf(_table) != index || ProjectService.Snapshot(_project) != snapshot)
-                    throw new InvalidOperationException("Dự án đã thay đổi trong khi nhập. Hãy kiểm tra và nhập lại.");
+                    throw new InvalidOperationException("Project changed during import. Review and import again.");
             }
         }
-        catch (Exception ex) { CsvError("Nhập CSV", ex); }
+        catch (Exception ex) { CsvError("Import CSV", ex); }
         finally { CsvBusy = false; }
     }
 

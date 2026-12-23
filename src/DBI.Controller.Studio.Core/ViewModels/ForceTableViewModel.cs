@@ -60,7 +60,7 @@ public sealed partial class ForceTableViewModel : DocumentViewModelBase
     private readonly DbiProject? _project;
 
     public ForceTableViewModel(IRuntimeClient runtime, IUserPrompt prompt, DbiProject? project = null)
-        : base("ForceTable", "Bảng Force")
+        : base("ForceTable", "Force Table")
     {
         _runtime = runtime;
         _prompt = prompt;
@@ -88,7 +88,7 @@ public sealed partial class ForceTableViewModel : DocumentViewModelBase
     }
 
     /// <summary>Đếm số tag đang bị force.</summary>
-    public string Banner => Rows.Count == 0 ? "Không có Force" : $"⚠️ {Rows.Count} TAG ĐANG BỊ FORCE";
+    public string Banner => Rows.Count == 0 ? "No Active Forces" : $"⚠️ {Rows.Count} TAG(S) CURRENTLY FORCED";
 
     /// <summary>Còn force nào không — Shell dùng để bật/tắt banner đỏ toàn cửa sổ.</summary>
     public bool HasForces => Rows.Count > 0;
@@ -134,14 +134,14 @@ public sealed partial class ForceTableViewModel : DocumentViewModelBase
         try
         {
             if (CanWrite?.Invoke() == false) throw new InvalidOperationException(
-                "Cần RUN và bản build khớp với Runtime trước khi Force.");
+                "RUN state and an In Sync build are required before forcing a tag.");
             var runId = _runtime.LastStatus?.RunId;
             object value = TagValueParser.Parse(tag.DataType, NewValueText);
             // Luôn xác nhận có checkbox trước khi ghi đè tín hiệu thật.
             if (!_prompt.ConfirmForceSafety(tagName, DescribeValue(tag.DataType), NewValueText)) return;
             if (CanWrite?.Invoke() == false || _runtime.LastStatus?.RunId != runId) return;
             if (!await _runtime.ForceTagAsync(tagName, value, enable: true))
-                throw new InvalidOperationException($"Không force được tag '{tagName}'.");
+                throw new InvalidOperationException($"Failed to force tag '{tagName}'.");
             NewValueText = "";
             await RefreshAsync();
         }
@@ -153,15 +153,15 @@ public sealed partial class ForceTableViewModel : DocumentViewModelBase
     {
         if (row == null || !Rows.Contains(row)) return;
         var runId = _runtime.LastStatus?.RunId;
-        if (!_prompt.Confirm($"Gỡ Force của {row.TagName}? Tín hiệu sẽ trở về giá trị do logic hoặc thiết bị quyết định.",
-            "Gỡ Force")) return;
+        if (!_prompt.Confirm($"Unforce {row.TagName}? The signal will return to the value driven by logic or the device.",
+            "Unforce")) return;
         try
         {
             if (!Rows.Contains(row) || runId != _runtime.LastStatus?.RunId ||
                 !await _runtime.ForceTagAsync(row.TagName, false, enable: false))
-                throw new InvalidOperationException($"Không gỡ được Force của {row.TagName}. Kiểm tra lại phiên RUN.");
+                throw new InvalidOperationException($"Failed to unforce {row.TagName}. Check the active RUN session.");
         }
-        catch (Exception ex) { _prompt.ShowError(ex.Message, "Gỡ Force"); }
+        catch (Exception ex) { _prompt.ShowError(ex.Message, "Unforce"); }
         finally { await RefreshAsync(); }
     }
 
@@ -170,22 +170,22 @@ public sealed partial class ForceTableViewModel : DocumentViewModelBase
     {
         var snapshot = Rows.Select(row => new ForceInfo(row.TagName, row.ForceValueJson)).ToList();
         var runId = _runtime.LastStatus?.RunId;
-        if (snapshot.Count == 0 || !_prompt.Confirm($"Gỡ đồng thời {snapshot.Count} Force ở đầu chu kỳ tiếp theo?",
-            "Gỡ Force")) return;
+        if (snapshot.Count == 0 || !_prompt.Confirm($"Unforce all {snapshot.Count} active force(s) at the start of the next cycle?",
+            "Unforce All")) return;
         try
         {
-            if (runId != _runtime.LastStatus?.RunId) throw new InvalidOperationException("Lượt RUN đã thay đổi.");
+            if (runId != _runtime.LastStatus?.RunId) throw new InvalidOperationException("RUN session has changed.");
             await _runtime.ReleaseAllForcesAsync(snapshot);
         }
-        catch (Exception ex) { _prompt.ShowError(ex.Message, "Gỡ Force"); }
+        catch (Exception ex) { _prompt.ShowError(ex.Message, "Unforce All"); }
         finally { await RefreshAsync(); }
     }
 
     private static string DescribeValue(TagDataType dataType) => dataType switch
     {
         TagDataType.Bool => "TRUE/FALSE",
-        TagDataType.Int => "số nguyên",
-        TagDataType.Real => "số thực",
-        _ => "giá trị"
+        TagDataType.Int => "integer",
+        TagDataType.Real => "floating-point",
+        _ => "value"
     };
 }

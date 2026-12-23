@@ -46,7 +46,7 @@ internal static class ControllerCompilation
         // Tên API thuộc .NETCore.App được lấy khi build. Desktop lẫn CLI không thể vô tình
         // nhận API chỉ có trong WindowsDesktop.App, Roslyn hay một gói NuGet của Studio.
         using var stream = typeof(ControllerCompilation).Assembly.GetManifestResourceStream("ReferenceNames.txt")
-            ?? throw new InvalidDataException("Không tìm thấy danh sách tham chiếu của Runtime.");
+            ?? throw new InvalidDataException("Runtime reference list not found.");
         using var names = new StreamReader(stream, Encoding.UTF8);
         var framework = names.ReadToEnd().Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);

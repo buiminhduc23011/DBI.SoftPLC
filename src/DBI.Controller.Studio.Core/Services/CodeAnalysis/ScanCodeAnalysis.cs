@@ -29,7 +29,7 @@ internal static class ScanCodeAnalysis
             // FindImplementation... có thể trả về phương thức virtual trên lớp ControllerProgram.
             var method = MostDerived(controller, implementation);
             if (method.IsAsync && method.Locations.FirstOrDefault(l => l.IsInSource) is { } location)
-                yield return Issue("DBI003", $"{member.Name} phải hoàn tất đồng bộ. async void có thể tiếp tục ghi sau khi Runtime đóng chu kỳ.",
+                yield return Issue("DBI003", $"{member.Name} must complete synchronously. async void may continue writing after the Runtime closes the scan cycle.",
                     location, CompileDiagnosticSeverity.Error);
             else if (member.Name == nameof(IControllerProgramContract.Execute)) Visit(method);
         }
@@ -46,27 +46,27 @@ internal static class ScanCodeAnalysis
                 {
                     ct.ThrowIfCancellationRequested();
                     if (node is LockStatementSyntax wait)
-                        yield return Issue("DBI101", "lock có thể làm trễ chu kỳ khi luồng khác đang giữ khóa.", wait.LockKeyword.GetLocation());
+                        yield return Issue("DBI101", "lock may delay the scan cycle while another thread holds the lock.", wait.LockKeyword.GetLocation());
                     if (node is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Result" } property &&
                         model.GetSymbolInfo(property, ct).Symbol is IPropertySymbol result &&
                         result.ContainingType.Name is "Task" or "ValueTask" &&
                         result.ContainingNamespace.ToDisplayString() == "System.Threading.Tasks")
-                        yield return Issue("DBI101", "Đọc Result trong luồng quét có thể chờ tác vụ chưa hoàn tất.", property.Name.GetLocation());
+                        yield return Issue("DBI101", "Reading Result in the scan loop may block on an incomplete task.", property.Name.GetLocation());
                     if (node is BaseObjectCreationExpressionSyntax create &&
                         model.GetSymbolInfo(create, ct).Symbol is IMethodSymbol constructor &&
                         constructor.ContainingNamespace.ToDisplayString() == "DBI.Controller.SDK.Primitives")
                         yield return Issue("DBI103",
-                            $"{constructor.ContainingType.Name} được tạo trong vòng quét. Dùng trường của lớp để giữ trạng thái giữa các chu kỳ.",
+                            $"{constructor.ContainingType.Name} is instantiated inside the scan loop. Use a class field to preserve state across cycles.",
                             create.GetLocation());
                     if (node is not InvocationExpressionSyntax call ||
                         model.GetSymbolInfo(call, ct).Symbol is not IMethodSymbol invoked) continue;
                     if (SymbolEqualityComparer.Default.Equals(invoked.ContainingAssembly, compilation.Assembly))
                     {
                         if (invoked.IsAsync && invoked.ReturnsVoid)
-                            yield return Issue("DBI003", $"Hàm {invoked.Name} là async void. Vòng quét không thể chờ hàm trả về.",
+                            yield return Issue("DBI003", $"Method {invoked.Name} is async void. The scan loop cannot await its completion.",
                                 call.GetLocation(), CompileDiagnosticSeverity.Error);
                         else if (invoked.IsAsync)
-                            yield return Issue("DBI104", $"Tác vụ {invoked.Name} có thể tiếp tục sau khi chu kỳ đã kết thúc.", call.GetLocation());
+                            yield return Issue("DBI104", $"Task {invoked.Name} may continue running after the scan cycle ends.", call.GetLocation());
                         else Visit(invoked);
                         continue;
                     }
@@ -93,9 +93,9 @@ internal static class ScanCodeAnalysis
                     if (code == null) continue;
                     string message = code switch
                     {
-                        "DBI101" => "có thể chặn vòng quét. Dùng bộ định thời hoặc chia công việc thành nhiều bước.",
-                        "DBI102" => "thực hiện I/O trong vòng quét. Tách truy cập thiết bị, tệp hoặc console khỏi Execute.",
-                        _ => "tạo công việc ngoài chu kỳ. Kiểm tra tác vụ còn chạy sau STOP và quyền truy cập I/O."
+                        "DBI101" => "may block the scan loop. Use a timer or split the work into steps.",
+                        "DBI102" => "performs I/O in the scan loop. Keep device, file, or console access out of Execute.",
+                        _ => "schedules work outside the scan cycle. Verify behavior after STOP and I/O access."
                     };
                     yield return Issue(code, $"{type}.{name} {message}", call.GetLocation());
                 }

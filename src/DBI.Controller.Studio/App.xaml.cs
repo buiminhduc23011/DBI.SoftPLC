@@ -64,15 +64,15 @@ public partial class App : Application
                 string path = DemoProject.CopyToDocuments(documents: temp.FullName);
                 await shell.OpenRecentCommand.ExecuteAsync(path);
                 if (shell.Project is not { Name: "DemoProject", Devices: [{ DriverType: "DBI.Controller.Driver.Simulation" }] })
-                    throw new InvalidDataException("Thiếu dự án mẫu Simulation.");
+                    throw new InvalidDataException("Missing Simulation demo project.");
                 shell.OpenMainBlockCommand.Execute(null);
                 await Dispatcher.Yield(DispatcherPriority.ContextIdle);
                 await shell.CompileCommand.ExecuteAsync(null);
                 if (shell.BuiltRevision == null || expectedRevision != null &&
                     !string.Equals(shell.BuiltRevision, expectedRevision, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"Kết quả build Studio {shell.BuiltRevision} khác với {expectedRevision}.");
+                    throw new InvalidDataException($"Studio build revision {shell.BuiltRevision} differs from expected {expectedRevision}.");
                 if (shell.Runtime.State != RuntimeClientState.Disconnected)
-                    throw new InvalidOperationException("Kiểm tra Studio phải chạy ngoại tuyến.");
+                    throw new InvalidOperationException("Studio self-test must run offline.");
                 await shell.CloseStudioAsync();
             }
             finally { temp.Delete(recursive: true); }
@@ -88,9 +88,9 @@ public partial class App : Application
         string? path = StudioFailureLog.Record(error);
         if (!_selfTest)
         {
-            string report = path is null ? "" : $"\n\nBáo cáo lỗi\n{path}";
-            MessageBox.Show($"Studio gặp lỗi và sẽ đóng. Runtime có thể vẫn đang chạy và Force vẫn còn hiệu lực. " +
-                $"Kiểm tra trạng thái tại máy trước khi mở lại Studio.\n\n{error.Message}{report}",
+            string report = path is null ? "" : $"\n\nError report\n{path}";
+            MessageBox.Show($"Studio encountered an error and will close. Runtime may still be running and active Forces remain in effect. " +
+                $"Check machine state before reopening Studio.\n\n{error.Message}{report}",
                 "DBI.SoftPLC", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         Shutdown(1);

@@ -24,7 +24,7 @@ public partial class ProjectService
 
     public ProjectLoadResult AddBlock(NewBlockRequest request)
     {
-        var project = Current ?? throw new InvalidOperationException("Chưa mở dự án.");
+        var project = Current ?? throw new InvalidOperationException("No project is open.");
         var error = ValidateNewBlockName(project, request.Name, request.Kind, currentBlock: null);
         if (error != null) return new(null, [error]);
 
@@ -34,7 +34,7 @@ public partial class ProjectService
             FileName = $"{BlocksFolder}/{request.Name.Trim()}.cs", Comment = request.Comment.Trim()
         };
         if (!TryResolveBlock(project, block.FileName, out var path) || File.Exists(path))
-            return ProjectLoadResult.Failed($"Tệp '{block.FileName}' đã có hoặc đường dẫn không hợp lệ.");
+            return ProjectLoadResult.Failed($"File '{block.FileName}' already exists or path is invalid.");
 
         RequireUnchangedProject();
         var text = BlockTemplates.For(block.Kind, block.Name);
@@ -52,7 +52,7 @@ public partial class ProjectService
 
     public ProjectLoadResult RenameBlock(CodeBlock block, string newName)
     {
-        var project = Current ?? throw new InvalidOperationException("Chưa mở dự án.");
+        var project = Current ?? throw new InvalidOperationException("No project is open.");
         ArgumentNullException.ThrowIfNull(block);
         newName = newName.Trim();
         var error = ValidateNewBlockName(project, newName, block.Kind, block);
@@ -62,10 +62,10 @@ public partial class ProjectService
         var relative = $"{BlocksFolder}/{newName}.cs";
         if (!project.Blocks.Contains(block) || !TryResolveBlock(project, oldFile, out string source) ||
             !TryResolveBlock(project, relative, out string destination) || !File.Exists(source))
-            return ProjectLoadResult.Failed("Không tìm thấy tệp khối hợp lệ.");
+            return ProjectLoadResult.Failed("Valid block file not found.");
         bool sameFile = source.Equals(destination, StringComparison.OrdinalIgnoreCase);
         if (!sameFile && File.Exists(destination))
-            return ProjectLoadResult.Failed($"Tệp '{relative}' đã tồn tại.");
+            return ProjectLoadResult.Failed($"File '{relative}' already exists.");
 
         RequireUnchangedProject();
         var edits = FindReferences(project, source, oldName, newName);
@@ -75,7 +75,7 @@ public partial class ProjectService
             foreach (var (path, original, updated) in edits)
             {
                 if (File.ReadAllText(path) != original)
-                    throw new IOException($"Tệp '{path}' đã thay đổi. Hãy mở lại dự án.");
+                    throw new IOException($"File '{path}' changed externally. Please reopen the project.");
                 if (updated == original) continue;
                 AtomicFile.WriteText(path, updated);
                 undo.Push(() =>
@@ -110,7 +110,7 @@ public partial class ProjectService
         {
             if (!TryResolveBlock(project, block.FileName, out var path) || !File.Exists(path) ||
                 new FileInfo(path).Length > MaxSourceBytes)
-                throw new IOException($"Kiểm tra tệp '{block.FileName}' trước khi đổi tên.");
+                throw new IOException($"Verify file '{block.FileName}' before renaming.");
             trees.Add(CSharpSyntaxTree.ParseText(File.ReadAllText(path), ControllerCompilation.ParseOptions, path));
         }
         var compilation = CSharpCompilation.Create("BlockRename", trees,
@@ -120,7 +120,7 @@ public partial class ProjectService
             .FirstOrDefault(d => d.Identifier.ValueText == oldName);
         if (declaration == null) return []; // Tên tệp có thể khác tên lớp do người dùng tự viết.
         var type = compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration);
-        if (type == null) throw new InvalidOperationException("Không thể xác định lớp cần đổi tên.");
+        if (type == null) throw new InvalidOperationException("Unable to resolve the class to rename.");
         var edits = new List<(string, string, string)>();
         foreach (var file in trees)
         {
@@ -149,10 +149,10 @@ public partial class ProjectService
 
     public void DeleteBlock(CodeBlock block)
     {
-        var project = Current ?? throw new InvalidOperationException("Chưa mở dự án.");
+        var project = Current ?? throw new InvalidOperationException("No project is open.");
         int index = project.Blocks.IndexOf(block);
         if (index < 0 || !TryResolveBlock(project, block.FileName, out string path))
-            throw new InvalidOperationException("Khối không thuộc dự án.");
+            throw new InvalidOperationException("Block does not belong to the current project.");
         RequireUnchangedProject();
 
         string? backup = null;
@@ -161,7 +161,7 @@ public partial class ProjectService
             var studio = new DirectoryInfo(Path.Combine(project.ProjectDirectory, StudioFolder));
             var trash = new DirectoryInfo(Path.Combine(studio.FullName, "Trash"));
             if (studio.LinkTarget != null || trash.LinkTarget != null)
-                throw new IOException("Thư mục lưu khối đã xóa không được là liên kết.");
+                throw new IOException("Deleted block backup folder must not be a symbolic link.");
             trash.Create();
             backup = Path.Combine(trash.FullName, $"{Guid.NewGuid():N}-{Path.GetFileName(path)}");
             File.Move(path, backup);

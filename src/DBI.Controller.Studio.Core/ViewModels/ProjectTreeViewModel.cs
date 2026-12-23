@@ -166,26 +166,26 @@ public partial class ProjectTreeViewModel : PaneViewModelBase
         var root = new ProjectNode(ProjectNodeKind.Root, project.Name, project) { Key = "Root" };
         ApplyExpansionState(root, "Root");
 
-        root.Children.Add(CreateFixedNode(ProjectNodeKind.DeviceConfiguration, "Cấu hình thiết bị", key: "DeviceConfiguration"));
-        root.Children.Add(CreateFixedNode(ProjectNodeKind.OnlineDiagnostics, "Tổng quan PLC", key: "OnlineDiagnostics"));
+        root.Children.Add(CreateFixedNode(ProjectNodeKind.DeviceConfiguration, "Device Configuration", key: "DeviceConfiguration"));
+        root.Children.Add(CreateFixedNode(ProjectNodeKind.OnlineDiagnostics, "PLC Overview", key: "OnlineDiagnostics"));
 
-        var blocks = CreateFixedNode(ProjectNodeKind.Folder, "Khối chương trình", key: "ProgramBlocks");
+        var blocks = CreateFixedNode(ProjectNodeKind.Folder, "Program Blocks", key: "ProgramBlocks");
         foreach (var block in project.Blocks)
             blocks.Children.Add(CreateNode(ProjectNodeKind.Block, block.Name, block, $"Block:{block.FileName}"));
 
-        var tags = CreateFixedNode(ProjectNodeKind.Folder, "Bảng tag PLC", key: "Tags");
+        var tags = CreateFixedNode(ProjectNodeKind.Folder, "PLC Tag Table", key: "Tags");
         foreach (var table in project.TagTables)
             tags.Children.Add(CreateNode(ProjectNodeKind.TagTable, table.Name, table, $"TagTable:{table.Name}"));
 
-        var generated = CreateFixedNode(ProjectNodeKind.Folder, "Mã tự sinh", key: "Generated");
+        var generated = CreateFixedNode(ProjectNodeKind.Folder, "Generated Code", key: "Generated");
         generated.Children.Add(CreateNode(ProjectNodeKind.GeneratedFile, "IO.g.cs", payload: null, "Generated:IO.g.cs"));
 
-        var watches = CreateFixedNode(ProjectNodeKind.Folder, "Watch và Force", key: "Watches");
-        watches.Children.Add(CreateFixedNode(ProjectNodeKind.ForceTable, "Bảng Force", key: "ForceTable"));
+        var watches = CreateFixedNode(ProjectNodeKind.Folder, "Watch & Force", key: "Watches");
+        watches.Children.Add(CreateFixedNode(ProjectNodeKind.ForceTable, "Force Table", key: "ForceTable"));
         foreach (var watch in project.WatchTables)
             watches.Children.Add(CreateNode(ProjectNodeKind.WatchTable, watch.Name, watch, $"Watch:{watch.Name}"));
 
-        var devices = CreateFixedNode(ProjectNodeKind.Folder, "Thiết bị", key: "Devices");
+        var devices = CreateFixedNode(ProjectNodeKind.Folder, "Devices", key: "Devices");
         foreach (var device in project.Devices)
             devices.Children.Add(CreateNode(ProjectNodeKind.Device, device.Name, device, $"Device:{device.Name}"));
 
@@ -240,36 +240,36 @@ public partial class ProjectTreeViewModel : PaneViewModelBase
     {
         CodeBlock block => new[]
         {
-            new PropertyRow("Tên", block.Name),
-            new PropertyRow("Loại khối", block.Kind.ToString()),
-            new PropertyRow("Tệp", block.FileName),
-            new PropertyRow("Ghi chú", block.Comment, value => { block.Comment = value; markDirty?.Invoke(); })
+            new PropertyRow("Name", block.Name),
+            new PropertyRow("Block Kind", block.Kind.ToString()),
+            new PropertyRow("File", block.FileName),
+            new PropertyRow("Comment", block.Comment, value => { block.Comment = value; markDirty?.Invoke(); })
         },
         TagTable table => new[]
         {
-            new PropertyRow("Tên bảng", table.Name),
-            new PropertyRow("Số tag", table.Tags.Count.ToString())
+            new PropertyRow("Table Name", table.Name),
+            new PropertyRow("Tag Count", table.Tags.Count.ToString())
         },
         DeviceConfig device => new[]
         {
-            new PropertyRow("Tên thiết bị", device.Name),
-            new PropertyRow("Loại driver", device.DriverType),
-            new PropertyRow("Tham số", string.Join(", ", device.Settings.Select(s => $"{s.Key}={s.Value}")))
+            new PropertyRow("Device Name", device.Name),
+            new PropertyRow("Driver Type", device.DriverType),
+            new PropertyRow("Settings", string.Join(", ", device.Settings.Select(s => $"{s.Key}={s.Value}")))
         },
         WatchTable watch => new[]
         {
-            new PropertyRow("Tên bảng", watch.Name),
-            new PropertyRow("Số tag theo dõi", watch.TagNames.Count.ToString())
+            new PropertyRow("Table Name", watch.Name),
+            new PropertyRow("Watched Tags", watch.TagNames.Count.ToString())
         },
         DbiProject project => new[]
         {
-            new PropertyRow("Tên dự án", project.Name),
-            new PropertyRow("Mô tả", project.Description, value => { project.Description = value; markDirty?.Invoke(); }),
-            new PropertyRow("Phiên bản định dạng", project.SchemaVersion),
-            new PropertyRow("Chu kỳ quét", $"{project.Runtime.ScanIntervalMs} ms"),
-            new PropertyRow("Tự chạy lại", project.Runtime.AutoStart ? "Có" : "Không")
+            new PropertyRow("Project Name", project.Name),
+            new PropertyRow("Description", project.Description, value => { project.Description = value; markDirty?.Invoke(); }),
+            new PropertyRow("Schema Version", project.SchemaVersion),
+            new PropertyRow("Scan Interval", $"{project.Runtime.ScanIntervalMs} ms"),
+            new PropertyRow("AutoStart", project.Runtime.AutoStart ? "Yes" : "No")
         },
-        _ => new[] { new PropertyRow("Tên", node.Title) }
+        _ => new[] { new PropertyRow("Name", node.Title) }
     };
 
     private void ConfigureMenusRecursive(
@@ -290,48 +290,48 @@ public partial class ProjectTreeViewModel : PaneViewModelBase
 
         if (node.Kind == ProjectNodeKind.Folder && node.Key == "ProgramBlocks")
         {
-            node.ContextMenuItems.Add(new MenuActionViewModel("Thêm khối…", addBlockCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Add Block…", addBlockCommand, node));
         }
         else if (node.Kind == ProjectNodeKind.Folder && node.Key == "Tags")
         {
-            node.ContextMenuItems.Add(new MenuActionViewModel("Thêm bảng tag…", addTagTableCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Add Tag Table…", addTagTableCommand, node));
         }
         else if (node.Kind == ProjectNodeKind.Folder && node.Key == "Watches")
         {
-            node.ContextMenuItems.Add(new MenuActionViewModel("Thêm bảng Watch…", addWatchTableCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Add Watch Table…", addWatchTableCommand, node));
         }
         else if (node.Kind == ProjectNodeKind.Block)
         {
             bool isMain = node.Payload is CodeBlock { Kind: BlockKind.Main };
 
-            node.ContextMenuItems.Add(new MenuActionViewModel("Mở", openNodeCommand, node));
-            node.ContextMenuItems.Add(new MenuActionViewModel("Đổi tên", renameBlockCommand, node));
-            node.ContextMenuItems.Add(new MenuActionViewModel("Xóa", deleteBlockCommand, node));
-            node.ContextMenuItems.Add(new MenuActionViewModel("Đặt làm Main", setMainBlockCommand, node, !isMain));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Open", openNodeCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Rename", renameBlockCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Delete", deleteBlockCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Set as Main", setMainBlockCommand, node, !isMain));
         }
         else if (node.Kind == ProjectNodeKind.TagTable)
         {
             bool isDefault = string.Equals(node.Title, "Default Tag Table", StringComparison.OrdinalIgnoreCase);
-            node.ContextMenuItems.Add(new MenuActionViewModel("Mở", openNodeCommand, node));
-            node.ContextMenuItems.Add(new MenuActionViewModel("Đổi tên", renameTagTableCommand, node));
-            node.ContextMenuItems.Add(new MenuActionViewModel("Xóa", deleteTagTableCommand, node, !isDefault));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Open", openNodeCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Rename", renameTagTableCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Delete", deleteTagTableCommand, node, !isDefault));
         }
         else if (node.Kind == ProjectNodeKind.WatchTable)
         {
-            node.ContextMenuItems.Add(new MenuActionViewModel("Mở", openNodeCommand, node));
-            node.ContextMenuItems.Add(new MenuActionViewModel("Đổi tên", renameWatchTableCommand, node));
-            node.ContextMenuItems.Add(new MenuActionViewModel("Xóa", deleteWatchTableCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Open", openNodeCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Rename", renameWatchTableCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Delete", deleteWatchTableCommand, node));
         }
         else if (node.Kind == ProjectNodeKind.GeneratedFile)
         {
-            node.ContextMenuItems.Add(new MenuActionViewModel("Mở", openNodeCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Open", openNodeCommand, node));
         }
         else if (node.Kind == ProjectNodeKind.DeviceConfiguration ||
                  node.Kind == ProjectNodeKind.Device ||
                  node.Kind == ProjectNodeKind.OnlineDiagnostics ||
                  node.Kind == ProjectNodeKind.ForceTable)
         {
-            node.ContextMenuItems.Add(new MenuActionViewModel("Mở", openNodeCommand, node));
+            node.ContextMenuItems.Add(new MenuActionViewModel("Open", openNodeCommand, node));
         }
 
         foreach (ProjectNode child in node.Children)
@@ -397,16 +397,16 @@ public partial class TaskCardsViewModel : PaneViewModelBase
     {
         Instructions =
         [
-            new("Ton", "TON", "_ton", "1000", "false", "Trễ bật"),
-            new("Tof", "TOF", "_tof", "1000", "false", "Trễ tắt"),
-            new("Tp", "TP", "_pulse", "1000", "false", "Phát một xung"),
-            new("RisingEdge", "R_TRIG", "_rising", "", "false", "Bắt cạnh lên"),
-            new("FallingEdge", "F_TRIG", "_falling", "", "false", "Bắt cạnh xuống"),
-            new("CounterUp", "CTU", "_countUp", "10", "false, reset: false", "Đếm tăng"),
-            new("CounterDown", "CTD", "_countDown", "10", "false, load: false", "Đếm giảm"),
-            new("CounterUpDown", "CTUD", "_count", "10", "false, false, reset: false, load: false", "Đếm hai chiều"),
-            new("ResetDominantLatch", "RS", "_rs", "", "set: false, reset: false", "Chốt ưu tiên Reset"),
-            new("SetDominantLatch", "SR", "_sr", "", "set: false, reset: false", "Chốt ưu tiên Set")
+            new("Ton", "TON", "_ton", "1000", "false", "On-delay timer"),
+            new("Tof", "TOF", "_tof", "1000", "false", "Off-delay timer"),
+            new("Tp", "TP", "_pulse", "1000", "false", "Pulse timer"),
+            new("RisingEdge", "R_TRIG", "_rising", "", "false", "Rising edge detector"),
+            new("FallingEdge", "F_TRIG", "_falling", "", "false", "Falling edge detector"),
+            new("CounterUp", "CTU", "_countUp", "10", "false, reset: false", "Up counter"),
+            new("CounterDown", "CTD", "_countDown", "10", "false, load: false", "Down counter"),
+            new("CounterUpDown", "CTUD", "_count", "10", "false, false, reset: false, load: false", "Up/down counter"),
+            new("ResetDominantLatch", "RS", "_rs", "", "set: false, reset: false", "Reset-dominant latch"),
+            new("SetDominantLatch", "SR", "_sr", "", "set: false, reset: false", "Set-dominant latch")
         ];
         RefreshFiltered();
     }
@@ -425,8 +425,8 @@ public partial class TaskCardsViewModel : PaneViewModelBase
 
     /// <summary>Số tag đang hiện / tổng số — dòng trạng thái nhỏ dưới ô lọc kiểu VS.</summary>
     public string FilterSummary => Groups.Count == 0
-        ? "Không có mục nào khớp"
-        : $"{Groups.Sum(g => g.Items.Count)} / {DeviceTags.Count + (ShowInstructions ? Instructions.Count : 0)} mục";
+        ? "No matching items"
+        : $"{Groups.Sum(g => g.Items.Count)} / {DeviceTags.Count + (ShowInstructions ? Instructions.Count : 0)} items";
 
     /// <summary>Document đang active là code editor không — quyết định card nào hiện.</summary>
     [ObservableProperty]
@@ -482,14 +482,14 @@ public partial class TaskCardsViewModel : PaneViewModelBase
                 ? Instructions
                 : Instructions.Where(i => i.Caption.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                     i.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (available.Count != 0) groups.Add(new ToolboxGroup("Khối lệnh", available));
+            if (available.Count != 0) groups.Add(new ToolboxGroup("Instructions", available));
         }
 
         foreach (var group in DeviceTags
                      .Where(t => filter.Length == 0 ||
                                  t.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                                  t.Device.Contains(filter, StringComparison.OrdinalIgnoreCase))
-                     .GroupBy(t => string.IsNullOrEmpty(t.Device) ? "Bộ nhớ nội bộ" : t.Device)
+                     .GroupBy(t => string.IsNullOrEmpty(t.Device) ? "Internal Memory" : t.Device)
                      .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
         {
             groups.Add(new ToolboxGroup(group.Key, group.ToList()));
@@ -520,7 +520,7 @@ public sealed record TaskCardItem(string Name, string Code, string Variable, str
     public string Declaration(string field) => $"private readonly global::DBI.Controller.SDK.Primitives.{Name} {field} = new({Preset});";
     public string Invocation(string field) => $"{field}.Update({Arguments});";
     public string Snippet => $"{Declaration(Variable)}\n{Invocation(Variable)}";
-    public string Hint => $"{Name}  ·  {Description}\nĐặt con trỏ trong hàm quét để chèn. Thay false bằng điều kiện của bạn.\n{Snippet}";
+    public string Hint => $"{Name}  ·  {Description}\nPlace cursor inside a scan method to insert. Replace false with your condition.\n{Snippet}";
 }
 
 /// <summary>

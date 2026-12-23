@@ -127,7 +127,7 @@ public static class TagDragDropBehaviors
 
         string? rejection = ResolveHandler(sender)?.Invoke(item);
         if (rejection is not null)
-            MessageBox.Show(rejection, "Không thả được", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(rejection, "Cannot Drop", MessageBoxButton.OK, MessageBoxImage.Warning);
 
         e.Handled = true;
     }

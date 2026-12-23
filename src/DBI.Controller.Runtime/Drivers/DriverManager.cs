@@ -24,7 +24,7 @@ public class DriverManager(TagRoutingTable? routingTable = null)
         var pending = _workers.Values.Select(w => w.Completion).ToList();
         if (_flush is { } flush) pending.Add(flush);
         try { await Task.WhenAll(pending).ConfigureAwait(false); }
-        catch (Exception) { /* StopOutputsAsync đã báo lỗi. Chỉ chờ toàn bộ worker kết thúc. */ }
+        catch (Exception) { /* StopOutputsAsync already reported the error; wait for all workers to exit. */ }
         finally { owner.Dispose(); }
     }
 
@@ -36,7 +36,7 @@ public class DriverManager(TagRoutingTable? routingTable = null)
 
     public void ClearDrivers()
     {
-        if (!IoStopped) throw new InvalidOperationException("Driver vẫn còn trao đổi I/O.");
+        if (!IoStopped) throw new InvalidOperationException("Drivers are still exchanging I/O.");
         _drivers = [];
         _workers = new();
         _local = new();
@@ -45,7 +45,7 @@ public class DriverManager(TagRoutingTable? routingTable = null)
 
     public async Task ConnectAllAsync(CancellationToken cancellationToken = default)
     {
-        if (!IoStopped) throw new InvalidOperationException("Chờ worker I/O dừng trước khi kết nối lại.");
+        if (!IoStopped) throw new InvalidOperationException("Wait for I/O workers to stop before reconnecting.");
         _stopping = false;
         _flush = null;
         _workers = new();
@@ -57,7 +57,7 @@ public class DriverManager(TagRoutingTable? routingTable = null)
             if (driver.State != ConnectionState.Connected)
                 await driver.ConnectAsync(cancellationToken).ConfigureAwait(false);
             if (driver.State != ConnectionState.Connected)
-                throw new IOException($"Không thể kết nối '{driver.DriverId}' · {driver.LastError}");
+                throw new IOException($"Unable to connect to '{driver.DriverId}' · {driver.LastError}");
         }
 
         _workers = _drivers.OfType<IHardwareDriver>()
@@ -130,7 +130,7 @@ public class DriverManager(TagRoutingTable? routingTable = null)
         try { await all.ConfigureAwait(false); }
         catch
         {
-            var failures = all.Exception?.Flatten().InnerExceptions.Select(e => e.Message) ?? ["I/O bị hủy."];
+            var failures = all.Exception?.Flatten().InnerExceptions.Select(e => e.Message) ?? ["I/O canceled."];
             throw new IOException(string.Join(" · ", failures));
         }
     }
@@ -141,12 +141,12 @@ public class DriverManager(TagRoutingTable? routingTable = null)
         var errors = _workers.Where(p => p.Value.Failure != null)
             .Select(p => $"{p.Key.DriverId} · {p.Value.Failure!.Message}").ToArray();
         if (errors.Length > 0)
-            throw new IOException($"Lỗi I/O khi dừng · {string.Join(" · ", errors)}");
+            throw new IOException($"I/O error during stop · {string.Join(" · ", errors)}");
     }
 
     public async Task DisconnectAllAsync(CancellationToken cancellationToken = default)
     {
-        if (!IoStopped) throw new InvalidOperationException("Worker I/O chưa dừng.");
+        if (!IoStopped) throw new InvalidOperationException("I/O workers have not stopped.");
         foreach (var driver in _drivers)
         {
             if (driver.State == ConnectionState.Disconnected) continue;

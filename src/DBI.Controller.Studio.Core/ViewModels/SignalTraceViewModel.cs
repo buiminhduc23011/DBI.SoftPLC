@@ -25,7 +25,7 @@ public sealed partial class SignalTraceViewModel : DocumentViewModelBase, IDispo
     private long _lastRead;
 
     public SignalTraceViewModel(ShellViewModel shell, DbiProject project, IUserPrompt prompt)
-        : base(Id, "Đồ thị tín hiệu")
+        : base(Id, "Signal Trace")
     {
         _shell = shell;
         _project = project;
@@ -39,7 +39,7 @@ public sealed partial class SignalTraceViewModel : DocumentViewModelBase, IDispo
     }
 
     public ObservableCollection<string> Selected { get; } = [];
-    public IReadOnlyList<string> Modes { get; } = ["Ghi ngay", "Cạnh lên", "Cạnh xuống"];
+    public IReadOnlyList<string> Modes { get; } = ["Immediate", "Rising Edge", "Falling Edge"];
     public bool CanConfigure => !IsRecording && !Busy;
     public bool CanStart => CanConfigure && _shell.CanWrite && Selected.Count > 0;
     public bool CanRead => _shell.Online != null && !Busy;
@@ -50,23 +50,23 @@ public sealed partial class SignalTraceViewModel : DocumentViewModelBase, IDispo
         _project.AllTags().Any(t => t.Name == TriggerTag && t.DataType != TagDataType.Bool);
     public bool IsRecording => Capture is { State: TraceState.Recording or TraceState.Waiting } capture &&
         _shell.Online is { State: RuntimeState.Running } status && status.RunId == capture.Settings.RunId;
-    public string SelectionSummary => $"{Selected.Count} / {TraceSettings.MaxSignals} kênh";
+    public string SelectionSummary => $"{Selected.Count} / {TraceSettings.MaxSignals} channels";
     public string Summary
     {
         get
         {
             if (Capture is not { } data)
-                return _shell.CanWrite ? "Chọn tín hiệu để bắt đầu" : "Cần RUN và bản build đồng bộ để ghi mới";
+                return _shell.CanWrite ? "Select signals to begin" : "RUN state and In Sync build required to record";
             string state = data.State switch
             {
-                TraceState.Complete => "Đã ghi xong",
-                TraceState.Stopped => "Đã dừng ghi",
-                TraceState.Waiting => "Chờ kích hoạt",
-                _ => "Đang ghi"
+                TraceState.Complete => "Recording complete",
+                TraceState.Stopped => "Recording stopped",
+                TraceState.Waiting => "Waiting for trigger",
+                _ => "Recording"
             };
-            if (_shell.Online == null || _shell.Online.RunId != data.Settings.RunId) state = "Bản ghi đã tải";
-            var trigger = data.TriggerCycle == null ? "" : $"   ·   Mốc #{data.TriggerCycle:N0}";
-            return $"{state}   ·   {data.Samples.Count:N0}/{data.Settings.Samples:N0} mẫu{trigger}   ·   {ShellViewModel.Short(data.Revision)}";
+            if (_shell.Online == null || _shell.Online.RunId != data.Settings.RunId) state = "Loaded recording";
+            var trigger = data.TriggerCycle == null ? "" : $"   ·   Trigger #{data.TriggerCycle:N0}";
+            return $"{state}   ·   {data.Samples.Count:N0}/{data.Settings.Samples:N0} samples{trigger}   ·   {ShellViewModel.Short(data.Revision)}";
         }
     }
 
@@ -106,7 +106,7 @@ public sealed partial class SignalTraceViewModel : DocumentViewModelBase, IDispo
     {
         _request++;
         if (state != RuntimeClientState.Connected && Capture != null)
-            Notice = "Đã ngắt kết nối. Dùng Đọc lại để lấy bản mới nhất từ Runtime.";
+            Notice = "Disconnected. Use Read to fetch the latest recording from Runtime.";
         RefreshState();
     }
 
@@ -129,7 +129,7 @@ public sealed partial class SignalTraceViewModel : DocumentViewModelBase, IDispo
     private void Add()
     {
         if (!CanConfigure || NewTag is not { } name || !Available.Contains(name)) return;
-        if (Selected.Count >= TraceSettings.MaxSignals) { Notice = "Tối đa 8 tín hiệu mỗi lần ghi."; return; }
+        if (Selected.Count >= TraceSettings.MaxSignals) { Notice = "Maximum 8 signals per recording."; return; }
         Selected.Add(name);
         Notice = "";
         RefreshChoices();
@@ -174,13 +174,13 @@ public sealed partial class SignalTraceViewModel : DocumentViewModelBase, IDispo
         if (!int.TryParse(SampleCount, out int count) || count is < 2 or > TraceSettings.MaxSamples ||
             HasTrigger && (!int.TryParse(PreTrigger, out before) || before < 0 || before >= count))
         {
-            Notice = "Chọn 2–4.096 mẫu. Số mẫu trước kích hoạt phải nhỏ hơn tổng số mẫu.";
+            Notice = "Enter 2–4,096 samples. Pre-trigger samples must be less than total samples.";
             return;
         }
         if (NumericTrigger && (!double.TryParse(Threshold.Replace(',', '.'), NumberStyles.Float,
             CultureInfo.InvariantCulture, out level) || !double.IsFinite(level)))
         {
-            Notice = "Ngưỡng phải là số hữu hạn.";
+            Notice = "Threshold must be a finite number.";
             return;
         }
         var settings = new TraceSettings(status.RunId, [.. Selected], (TraceTrigger)Mode, TriggerTag, level, count, before);
@@ -238,7 +238,7 @@ public sealed partial class SignalTraceViewModel : DocumentViewModelBase, IDispo
             string? file = _prompt.AskCsvPath($"{ControllerPackageBuilder.FileStem(_project.Name)}-Signals-{DateTime.Now:yyyyMMdd-HHmmss}");
             if (file == null) return;
             await Task.Run(() => AtomicFile.WriteText(file, ToCsv(capture)));
-            Notice = $"Đã lưu {capture.Samples.Count:N0} mẫu · {Path.GetFileName(file)}";
+            Notice = $"Saved {capture.Samples.Count:N0} samples · {Path.GetFileName(file)}";
         }
         catch (Exception ex) { Notice = ex.Message; }
     }

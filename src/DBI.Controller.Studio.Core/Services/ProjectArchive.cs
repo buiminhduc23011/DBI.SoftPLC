@@ -41,9 +41,9 @@ public static class ProjectArchive
         {
             var source = Open(projectFile);
             if (ProjectService.Snapshot(source) != snapshot)
-                throw new IOException("Dữ liệu trên đĩa khác bản đang mở. Lưu và kiểm tra lại trước khi sao lưu.");
+                throw new IOException("Files on disk differ from the open project. Save and verify before backing up.");
             if (build != null && (build.Bundle == null || build.ProjectSnapshot != snapshot || !build.MatchesDisk(source)))
-                throw new IOException("Mã nguồn vừa thay đổi sau khi Build. Cần Build lại trước khi sao lưu bản này.");
+                throw new IOException("Source files changed after Build. Rebuild before archiving this revision.");
             var paths = DeclaredFiles(source);
             string directory = Path.GetDirectoryName(target)!;
             Directory.CreateDirectory(directory);
@@ -77,10 +77,10 @@ public static class ProjectArchive
                 {
                     ct.ThrowIfCancellationRequested();
                     if (part.Sha256 != Hash(ReadFile(paths[part.Path], part.Path)))
-                        throw new IOException($"Tệp '{part.Path}' đã thay đổi trong khi sao lưu.");
+                        throw new IOException($"File '{part.Path}' changed during archive.");
                 }
                 if (ProjectService.Snapshot(Open(projectFile)) != snapshot || build?.MatchesDisk(source) == false)
-                    throw new IOException("Dự án đã thay đổi trong khi sao lưu.");
+                    throw new IOException("Project changed during archive.");
                 ct.ThrowIfCancellationRequested();
                 File.Move(pending, target, overwrite: true);
             }
@@ -97,7 +97,7 @@ public static class ProjectArchive
             var target = new DirectoryInfo(Path.GetFullPath(destination));
             if (target.Parent is not { Exists: true } parent || target.Exists || File.Exists(target.FullName) ||
                 target.LinkTarget != null || !ValidLeaf(target.Name))
-                throw new IOException("Chọn thư mục khôi phục mới, chưa tồn tại, trong thư mục cha có sẵn.");
+                throw new IOException("Select a new, non-existent destination folder inside an existing parent directory.");
             using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (input.Length is 0 or > MaxTotalBytes + 8 * 1024 * 1024) throw TooLarge();
             using var zip = new ZipArchive(input, ZipArchiveMode.Read);
@@ -108,7 +108,7 @@ public static class ProjectArchive
             if (!entries.Remove(IndexName, out var index) || index.FullName != IndexName) throw Invalid();
             Manifest manifest;
             try { manifest = JsonSerializer.Deserialize<Manifest>(ReadEntry(index, MaxIndexBytes), Json) ?? throw Invalid(); }
-            catch (JsonException ex) { throw new InvalidDataException("Không đọc được danh mục nguồn.", ex); }
+            catch (JsonException ex) { throw new InvalidDataException("Unable to read source archive manifest.", ex); }
             if (manifest.Format != 1 || !ProjectName(manifest.Project) || manifest.Files == null ||
                 manifest.Files.Count != entries.Count || manifest.Revision != null && !IsHash(manifest.Revision))
                 throw Invalid();
@@ -133,7 +133,7 @@ public static class ProjectArchive
                     ct.ThrowIfCancellationRequested();
                     byte[] content = ReadEntry(entries[part.Path], Limit(part.Path));
                     if (Hash(content) != part.Sha256)
-                        throw new InvalidDataException($"Tệp '{part.Path}' không khớp SHA-256 trong bản sao.");
+                        throw new InvalidDataException($"File '{part.Path}' failed SHA-256 verification in the archive.");
                     string path = part.Path == manifest.Project ? Path.Combine(stage.FullName, manifest.Project)
                         : Path.Combine(blocks, Path.GetFileName(part.Path));
                     using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -161,10 +161,10 @@ public static class ProjectArchive
         foreach (var block in project.Blocks)
         {
             if (!ProjectService.TryResolveBlock(project, block.FileName, out string path))
-                throw new InvalidDataException($"Đường dẫn khối không hợp lệ · {block.Name}.");
+                throw new InvalidDataException($"Invalid block path · {block.Name}.");
             string key = ProjectService.BlocksFolder + "/" + Path.GetFileName(path);
             if (!BlockName(key) || !paths.TryAdd(key, path)) throw Invalid();
-            if (!File.Exists(path)) throw new FileNotFoundException($"Thiếu tệp khối '{key}'.", path);
+            if (!File.Exists(path)) throw new FileNotFoundException($"Missing block file '{key}'.", path);
         }
         return paths;
     }
@@ -190,7 +190,7 @@ public static class ProjectArchive
     private static void RequireExtension(string path)
     {
         if (!Path.GetExtension(path).Equals(Extension, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Chọn tệp bản sao nguồn có phần mở rộng .dbisrc.");
+            throw new InvalidDataException("Select a source archive file with the .dbisrc extension.");
     }
 
     private static int Limit(string key) => key.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
@@ -224,6 +224,6 @@ public static class ProjectArchive
 
     private static string Hash(byte[] content) => Convert.ToHexString(SHA256.HashData(content));
     private static bool IsHash(string? text) => text is { Length: 64 } && text.All(char.IsAsciiHexDigit);
-    private static InvalidDataException TooLarge() => new("Vượt giới hạn kích thước bản sao nguồn.");
-    private static InvalidDataException Invalid() => new("Bản sao nguồn hỏng, sai phiên bản hoặc chứa đường dẫn không hợp lệ.");
+    private static InvalidDataException TooLarge() => new("Source archive size limit exceeded.");
+    private static InvalidDataException Invalid() => new("Source archive is corrupted, has an unsupported version, or contains invalid paths.");
 }

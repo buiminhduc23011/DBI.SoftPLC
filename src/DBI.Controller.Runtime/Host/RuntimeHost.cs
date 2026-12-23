@@ -104,7 +104,7 @@ public sealed partial class RuntimeHost : IDisposable
         var manifest = _manifest;
         var hash = _assemblyHash;
         if (manifest == null || hash == null || manifest.Revision != target.Revision)
-            throw new InvalidOperationException("Runtime chưa nạp chương trình.");
+            throw new InvalidOperationException("No program is loaded in Runtime.");
         var snapshot = DeploymentInfo.Create(target, hash, manifest.Devices, manifest.TagRoutes);
         VerifyTarget(target);
         return snapshot;
@@ -121,7 +121,7 @@ public sealed partial class RuntimeHost : IDisposable
         var status = GetStatus();
         VerifyTarget(target);
         if (!target.Matches(status) || cycles.RunId != target.RunId || !ReferenceEquals(engine, _engine))
-            throw new InvalidOperationException("Phiên Runtime đã đổi. Hãy lấy lại báo cáo.");
+            throw new InvalidOperationException("Runtime session has changed. Fetch the diagnostics report again.");
         return new(DateTimeOffset.UtcNow, pipe, typeof(RuntimeHost).Assembly.GetName().Version!.ToString(),
             Environment.OSVersion.VersionString, System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
             Environment.ProcessorCount, status, cycles, devices, events);
@@ -144,17 +144,17 @@ public sealed partial class RuntimeHost : IDisposable
         {
             VerifyTarget(target);
             if (State is RuntimeState.Running or RuntimeState.Faulted)
-                return Failure("Dừng Runtime và xử lý Fault trước khi khôi phục.", ErrorCodes.DeployFailed);
+                return Failure("Stop Runtime and clear Fault before rolling back.", ErrorCodes.DeployFailed);
             try
             {
                 var backup = DeploymentBundle.Read(Store.BackupPath);
                 var result = await InstallAsync(backup.Program, null, Interlocked.Read(ref _stopSequence), ct).ConfigureAwait(false);
-                if (result.Ok) Journal.Record("Rollback", $"Đã khôi phục {backup.Revision[..12]} ở STOP.", "Warning");
+                if (result.Ok) Journal.Record("Rollback", $"Rolled back to {backup.Revision[..12]} in STOP state.", "Warning");
                 return result;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                return Failure($"Không thể khôi phục · {ex.Message}", ErrorCodes.DeployFailed);
+                return Failure($"Rollback failed · {ex.Message}", ErrorCodes.DeployFailed);
             }
         }, ct);
 
@@ -162,39 +162,39 @@ public sealed partial class RuntimeHost : IDisposable
         string? bootRevision = null) =>
         ExecuteAsync(async () =>
         {
-            if (State != RuntimeState.NoProgram) throw new InvalidOperationException("Runtime đã nạp chương trình.");
+            if (State != RuntimeState.NoProgram) throw new InvalidOperationException("Runtime already has a program loaded.");
             var sequence = Interlocked.Read(ref _stopSequence);
             var stored = Store.Load();
             if (stored is null)
             {
                 if (Store.HasDeployment)
                 {
-                    _storageError = "Dữ liệu lưu bị hỏng. Đã chặn tự chạy, hãy kiểm tra bản dự phòng.";
+                    _storageError = "Stored deployment data is corrupted. Auto-start blocked; check the backup.";
                     Journal.Record("Restore", _storageError, "Error");
                 }
                 return false;
             }
             bool matches = bootRevision == null || stored.Manifest.Revision == bootRevision;
             if (!matches)
-                Journal.Record("Restore", "Bản đã lưu khác gói boot. Giữ STOP để kiểm tra bằng Studio.", "Warning");
+                Journal.Record("Restore", "Stored deployment differs from boot package. Staying in STOP for review in Studio.", "Warning");
             bool run = allowAutoStart && matches && Store.DecideStartupState(stored) == RuntimeState.Running;
             var result = await InstallAsync(stored.ToRequest() with { StartAfterDeploy = run }, stored.Manifest, sequence, ct)
                 .ConfigureAwait(false);
             if (!result.Ok && State == RuntimeState.NoProgram)
-                _storageError = "Khôi phục thất bại · " + result.Error;
+                _storageError = "Restore failed · " + result.Error;
             return result.Ok && State == RuntimeState.Running;
         }, ct);
 
     private async Task<DeployResponse> InstallAsync(DeployRequest request, DeploymentManifest? restoring, long sequence, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (_shuttingDown) return Failure("Runtime đang thoát.", ErrorCodes.DeployFailed);
+        if (_shuttingDown) return Failure("Runtime is shutting down.", ErrorCodes.DeployFailed);
         if (request.Mode != SwapMode.ColdRestart)
-            return Failure("Chỉ hỗ trợ Cold Restart.", ErrorCodes.HotReloadUnsupported);
+            return Failure("Only Cold Restart is supported.", ErrorCodes.HotReloadUnsupported);
         if (request.AssemblyBytes is not { Length: > 0 } || request.AssemblyBytes.Length > 32 * 1024 * 1024)
-            return Failure("DLL rỗng hoặc vượt giới hạn 32 MiB.", ErrorCodes.AssemblyLoadFailed);
+            return Failure("Assembly DLL is empty or exceeds the 32 MiB limit.", ErrorCodes.AssemblyLoadFailed);
         if (request.Devices is null || request.TagRoutes is null || request.ProjectName is null || request.ProjectName.Length > 200)
-            return Failure("Thiếu thông tin dự án.", ErrorCodes.InvalidConfiguration);
+            return Failure("Missing project metadata.", ErrorCodes.InvalidConfiguration);
 
         var settings = request.Settings ?? _defaults;
         if (settings.Validate() is { } invalid) return Failure(invalid, ErrorCodes.InvalidConfiguration);
@@ -207,7 +207,7 @@ public sealed partial class RuntimeHost : IDisposable
         catch (UnknownDriverException ex) { return Failure(ex.Message, ErrorCodes.UnknownDriver); }
         catch (Exception ex) { return Failure(ex.Message, ErrorCodes.InvalidConfiguration); }
         if (State == RuntimeState.Faulted || Safety.IsFaulted)
-            return Failure("Hãy xử lý lỗi và Reset trước khi nạp.", ErrorCodes.DeployFailed);
+            return Failure("Clear the fault and Reset before deploying.", ErrorCodes.DeployFailed);
         ct.ThrowIfCancellationRequested();
         try
         {
@@ -215,7 +215,7 @@ public sealed partial class RuntimeHost : IDisposable
             // Từ lúc bắt đầu Stop, không phụ thuộc thời gian sống của client.
             await StopCoreAsync().ConfigureAwait(false);
             if (State == RuntimeState.Faulted || !IsQuiescent)
-                return Failure("Chưa xác nhận được trạng thái dừng.", ErrorCodes.DeployFailed);
+                return Failure("Could not confirm stopped state.", ErrorCodes.DeployFailed);
             _transition = "Deploying";
             var memory = new MemorySnapshot();
             InitializeImage(memory, request.TagRoutes);
@@ -231,12 +231,12 @@ public sealed partial class RuntimeHost : IDisposable
                 _assemblyHash = null;
                 _retain = null;
                 _engine.SetProgram(null);
-                var error = new TimeoutException("Nạp DLL hoặc Initialize quá hạn 5 giây. Chờ tác vụ thoát rồi Reset và nạp lại.");
+                var error = new TimeoutException("Loading DLL or Initialize timed out after 5 seconds. Wait for it to exit, then Reset and redeploy.");
                 await Safety.HandleUnhandledExceptionAsync(error, _memory, Drivers).ConfigureAwait(false);
                 return Failure(error.Message, ErrorCodes.AssemblyLoadFailed);
             }
             if (!swap.Ok || swap.Program is null)
-                return Failure(swap.Error ?? "Nạp DLL thất bại.", swap.ErrorCode ?? ErrorCodes.AssemblyLoadFailed);
+                return Failure(swap.Error ?? "Failed to load DLL.", swap.ErrorCode ?? ErrorCodes.AssemblyLoadFailed);
 
             await Drivers.DisconnectAllAsync().ConfigureAwait(false);
             Drivers.ClearDrivers();
@@ -276,7 +276,7 @@ public sealed partial class RuntimeHost : IDisposable
             if (request.StartAfterDeploy && !Store.HasNoRunFile)
                 await StartCoreAsync(sequence).ConfigureAwait(false);
             else if (Store.HasNoRunFile)
-                Journal.Record("Maintenance", "Có tệp .norun, giữ STOP.", "Warning");
+                Journal.Record("Maintenance", ".norun file detected; staying in STOP state.", "Warning");
 
             return new DeployResponse(true, null);
         }
@@ -325,17 +325,17 @@ public sealed partial class RuntimeHost : IDisposable
 
     private async Task StartCoreAsync(long sequence)
     {
-        if (_shuttingDown) throw new InvalidOperationException("Runtime đang thoát.");
+        if (_shuttingDown) throw new InvalidOperationException("Runtime is shutting down.");
         if (State == RuntimeState.Running) return;
-        if (_program is null || _manifest is null) throw new InvalidOperationException("Chưa nạp chương trình.");
+        if (_program is null || _manifest is null) throw new InvalidOperationException("No program is loaded.");
         if (Safety.IsFaulted || State != RuntimeState.Stopped || !IsQuiescent)
-            throw new InvalidOperationException("Chưa thể chạy. Kiểm tra lỗi, trạng thái I/O và Reset.");
-        if (Store.RunBlocked) throw new InvalidOperationException("Đã khóa khởi động bằng tệp .norun.");
+            throw new InvalidOperationException("Cannot start RUN. Check faults, I/O state, and Reset.");
+        if (Store.RunBlocked) throw new InvalidOperationException("Startup is locked by the .norun file.");
 
         using var pending = new CancellationTokenSource();
         lock (_startGate)
         {
-            if (sequence != _stopSequence) throw new InvalidOperationException("Lệnh RUN đã bị hủy bởi STOP.");
+            if (sequence != _stopSequence) throw new InvalidOperationException("RUN command was canceled by STOP.");
             _starting = pending;
             _transition = "Starting";
         }
@@ -357,7 +357,7 @@ public sealed partial class RuntimeHost : IDisposable
             lock (_startGate)
             {
                 token.ThrowIfCancellationRequested();
-                if (Store.RunBlocked) throw new InvalidOperationException("Đã khóa khởi động bằng tệp .norun.");
+                if (Store.RunBlocked) throw new InvalidOperationException("Startup is locked by the .norun file.");
                 // Ghi trạng thái trước khi scan bắt đầu để lỗi chu kỳ đầu không bị ghi đè.
                 Persist(RuntimeState.Running);
                 _state = RuntimeState.Running;
@@ -368,7 +368,7 @@ public sealed partial class RuntimeHost : IDisposable
         catch (Exception ex) when (!verified)
         {
             // Chưa truy cập I/O. Giữ ở STOP để người vận hành có thể kiểm tra và nạp lại.
-            _storageError = $"Không thể RUN · {ex.Message}";
+            _storageError = $"Cannot start RUN · {ex.Message}";
             Journal.Record("Storage", _storageError, "Error");
             throw;
         }
@@ -381,7 +381,7 @@ public sealed partial class RuntimeHost : IDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             await StopCoreAsync(forceCleanup: true).ConfigureAwait(false);
-            throw new InvalidOperationException("Lệnh RUN đã bị hủy bởi STOP.");
+            throw new InvalidOperationException("RUN command was canceled by STOP.");
         }
         catch (Exception ex)
         {
@@ -407,11 +407,11 @@ public sealed partial class RuntimeHost : IDisposable
         Exception? error = null;
         // Ghi phanh trước khi chờ Execute, I/O hoặc OnStop. Mất điện trong khi chờ không được tự RUN.
         try { Store.InhibitAutoStart("stopping"); }
-        catch (Exception ex) { error = new IOException($"Không đặt được khóa tự chạy · {ex.Message}", ex); }
+        catch (Exception ex) { error = new IOException($"Failed to set auto-start inhibit lock · {ex.Message}", ex); }
         try { await Task.Run(_engine.Stop).ConfigureAwait(false); }
         catch (Exception ex) { error = ex; }
         try { await flush.ConfigureAwait(false); }
-        catch (Exception ex) { error = new IOException($"Không xác nhận được output ở 0 · {ex.Message}", ex); }
+        catch (Exception ex) { error = new IOException($"Could not confirm outputs at 0 · {ex.Message}", ex); }
 
         // Có thể worker nhận lỗi ở lượt I/O cuối, sau thời điểm scan đã ngừng đọc trạng thái.
         // Vẫn phải xả các output, nhưng không được coi lần STOP này là sạch để lưu RETAIN.
@@ -447,7 +447,7 @@ public sealed partial class RuntimeHost : IDisposable
         {
             Persist(RuntimeState.Stopped, checkpoint);
             _manifest?.Retained?.Apply(_memory);
-            if (checkpoint != null) Journal.Record("Retain", $"Đã lưu {checkpoint.Values.Count} tag khi STOP.");
+            if (checkpoint != null) Journal.Record("Retain", $"Saved {checkpoint.Values.Count} RETAIN tag(s) on STOP.");
         }
         catch (Exception ex)
         {
@@ -455,16 +455,16 @@ public sealed partial class RuntimeHost : IDisposable
             throw;
         }
         ReleaseOutputs();
-        Journal.Record("Stop", "Đã dừng quét, xóa Force và gửi output về 0.");
+        Journal.Record("Stop", "Stopped scan, cleared Forces, and reset outputs to 0.");
     }
 
     private async Task ResetCoreAsync()
     {
         if (State == RuntimeState.Running)
-            throw new InvalidOperationException("Dừng Runtime trước khi Reset.");
+            throw new InvalidOperationException("Stop Runtime before Reset.");
         _transition = "Resetting";
         if (_engine.IsAlive) await Task.Run(_engine.Stop).ConfigureAwait(false);
-        if (!IsQuiescent) throw new InvalidOperationException("Chờ luồng quét và I/O kết thúc trước khi Reset.");
+        if (!IsQuiescent) throw new InvalidOperationException("Wait for scan and I/O threads to finish before Reset.");
         if (_started)
         {
             _started = false;
@@ -491,7 +491,7 @@ public sealed partial class RuntimeHost : IDisposable
         Safety.ResetFault();
         ReleaseOutputs();
         _state = _program is null ? RuntimeState.NoProgram : RuntimeState.Stopped;
-        Journal.Record("Reset", "Đã xóa lỗi. Cần lệnh khởi động riêng.");
+        Journal.Record("Reset", "Fault cleared. A separate Start command is required.");
     }
 
     private void UnloadProgram()
@@ -512,7 +512,7 @@ public sealed partial class RuntimeHost : IDisposable
     {
         _lifecycle = Task.Run(callback);
         try { await _lifecycle.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
-        catch (TimeoutException) { throw new TimeoutException($"{name} quá hạn 5 giây."); }
+        catch (TimeoutException) { throw new TimeoutException($"{name} timed out after 5 seconds."); }
     }
 
     private void PublishManifest(DeploymentManifest manifest)
@@ -537,7 +537,7 @@ public sealed partial class RuntimeHost : IDisposable
         }
         catch (Exception ex)
         {
-            _storageError = $"Không lưu được {state} · {ex.Message}";
+            _storageError = $"Failed to save {state} state · {ex.Message}";
             Journal.Record("Storage", _storageError, "Error");
             throw;
         }
@@ -548,7 +548,7 @@ public sealed partial class RuntimeHost : IDisposable
         _memory.ClearAllForces();
         _state = RuntimeState.Faulted;
         try { Persist(RuntimeState.Faulted); }
-        catch (Exception) { /* Persist đã ghi chi tiết vào Journal và Status. */ }
+        catch (Exception) { /* Persist already recorded details in Journal and Status. */ }
     }
 
     private void OnFaultOccurred(object? sender, FaultEvent fault)
@@ -563,7 +563,7 @@ public sealed partial class RuntimeHost : IDisposable
     {
         if (target != null && (target.RunId != _engine.RunId || target.State != State ||
             target.Revision != _manifest?.Revision || IsTransitioning || _shuttingDown))
-            throw new InvalidOperationException("Phiên bản hoặc trạng thái Runtime đã thay đổi. Kiểm tra lại trước khi thao tác.");
+            throw new InvalidOperationException("Runtime revision or state has changed. Refresh and verify before retrying.");
     }
 
     internal bool TryShutdown(CommandTarget? target = null)
@@ -583,7 +583,7 @@ public sealed partial class RuntimeHost : IDisposable
     internal Task ApplyPanelActionAsync(CommandType type, PanelAction action, string bootRevision)
     {
         var sequence = Interlocked.Read(ref _stopSequence);
-        if (!_control.Wait(0)) throw new InvalidOperationException("Runtime đang chuyển trạng thái.");
+        if (!_control.Wait(0)) throw new InvalidOperationException("Runtime is changing state.");
         return ApplyAsync();
 
         async Task ApplyAsync()
@@ -602,7 +602,7 @@ public sealed partial class RuntimeHost : IDisposable
                         CancellationToken.None).ConfigureAwait(false);
                     if (!result.Ok) throw new InvalidOperationException(result.Error);
                 }
-                else throw new InvalidOperationException("Trạng thái đã thay đổi. Kiểm tra lại trước khi thao tác.");
+                else throw new InvalidOperationException("State has changed. Refresh and verify before retrying.");
             }
             finally
             {
@@ -616,7 +616,7 @@ public sealed partial class RuntimeHost : IDisposable
     {
         if (_disposed || _shuttingDown || _manifest?.Revision != bootRevision || action.Revision != bootRevision ||
             action.RunId != _engine.RunId)
-            throw new InvalidOperationException("Sai phiên bản hoặc lượt RUN. Kiểm tra lại trong Studio.");
+            throw new InvalidOperationException("Revision or RUN session mismatch. Verify in Studio.");
     }
 
     private async Task<T> ExecuteAsync<T>(Func<Task<T>> command, CancellationToken ct = default)

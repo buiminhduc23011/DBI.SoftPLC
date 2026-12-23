@@ -16,7 +16,7 @@ internal partial class OperatorWindow
     {
         if (_session.Boot.Program.Devices is not [{ } device] ||
             DeviceRules.CanonicalType(device.DriverType) != "Simulation")
-            throw new InvalidOperationException("Chỉ kiểm tra cửa sổ bằng dự án Simulation.");
+            throw new InvalidOperationException("Window self-test requires a Simulation project.");
         using var diagnostics = new StringWriter();
         using var listener = new TextWriterTraceListener(diagnostics);
         var source = PresentationTraceSources.DataBindingSource;
@@ -31,7 +31,7 @@ internal partial class OperatorWindow
                 await PollAsync();
                 if (_last is { State: RuntimeState.Running } && _last.Revision == _session.Boot.Revision &&
                     _history.Count > 0 && _signals.Count > 0 && _events.Count > 0 && DeviceTable.Items.Count == 1) break;
-                if (timeout.Elapsed.TotalSeconds > 4) throw new InvalidOperationException("Thiếu dữ liệu vận hành.");
+                if (timeout.Elapsed.TotalSeconds > 4) throw new InvalidOperationException("Missing operational data.");
                 await Task.Delay(100);
             }
             string[] names = ["overview", "signals", "devices", "events"];
@@ -52,11 +52,11 @@ internal partial class OperatorWindow
                 await Task.Delay(60);
             } while (timeout.Elapsed.TotalSeconds < 4);
             if (_signals.Count == 0 || _signals.Any(t => !t.Name.Contains(Filter.Text, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidDataException("Bộ lọc tín hiệu không khớp.");
-            Offline("Kiểm tra hiển thị khi không có dữ liệu.");
+                throw new InvalidDataException("Signal filter mismatch.");
+            Offline("Testing offline display state.");
             if (StartButton.IsEnabled || StopButton.IsEnabled || ExitButton.IsEnabled || _signals.Count != 0 ||
                 _history.Count != 0 || StateLabel.Text != "OFFLINE" || DeviceTable.Items.Count != 0 || EventTable.Items.Count != 0)
-                throw new InvalidOperationException("Còn dữ liệu cũ sau khi mất kết nối.");
+                throw new InvalidOperationException("Stale data remained after disconnect.");
             await Dispatcher.Yield(DispatcherPriority.ContextIdle);
             listener.Flush();
             if (diagnostics.ToString().Length > 0) throw new InvalidOperationException(diagnostics.ToString());

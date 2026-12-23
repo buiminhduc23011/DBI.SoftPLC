@@ -68,7 +68,7 @@ public sealed class CycleTrace : FrameworkElement
         }
         if (points.Count == 0)
         {
-            var label = Label("Chưa có dữ liệu RUN");
+            var label = Label("No RUN data");
             dc.DrawText(label, new(left + (width - label.Width) / 2, top + (height - label.Height) / 2));
             return;
         }

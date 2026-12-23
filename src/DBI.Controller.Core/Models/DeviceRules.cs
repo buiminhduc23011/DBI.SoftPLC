@@ -54,13 +54,13 @@ public static partial class DeviceRules
     {
         if (device == null || string.IsNullOrWhiteSpace(device.Name) || device.Name.Length > 128 ||
             device.Name.Trim() != device.Name || device.Name.Any(char.IsControl))
-            return "Cần tên thiết bị hợp lệ, không có khoảng trắng ở hai đầu.";
+            return "A valid device name without leading or trailing spaces is required.";
         if (string.IsNullOrWhiteSpace(device.DriverType) || device.Settings is null)
-            return $"Thiết bị '{device.Name}' thiếu driver hoặc cấu hình.";
+            return $"Device '{device.Name}' is missing a driver or settings.";
         if (device.Settings.Count > 64 || device.Settings.Any(pair => string.IsNullOrWhiteSpace(pair.Key) ||
                 pair.Key.Length > 128 || pair.Value == null || pair.Value.Length > 4096) ||
             device.Settings.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != device.Settings.Count)
-            return $"Thông số thiết bị '{device.Name}' trùng tên hoặc không hợp lệ.";
+            return $"Device '{device.Name}' has duplicate or invalid settings.";
         var type = CanonicalType(device.DriverType);
         if (type is "Simulation") return null;
         if (type is not ("Modbus" or "Omron" or "Delta.PLC" or "FactoryIO" or "Siemens" or "MitsubishiFX5U" or "KeyenceKV8000")) return null;
@@ -74,25 +74,25 @@ public static partial class DeviceRules
         var settings = new Dictionary<string, string>(device.Settings, StringComparer.OrdinalIgnoreCase);
         foreach (var key in settings.Keys)
             if (!allowed.Contains(key, StringComparer.OrdinalIgnoreCase))
-                return $"Thiết bị '{device.Name}' có thông số không hỗ trợ '{key}'.";
+                return $"Device '{device.Name}' has an unsupported setting '{key}'.";
         bool Range(string key, int min, int max) => !settings.TryGetValue(key, out string? raw)
             || (!raw.Contains('\0') && int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int n) && n >= min && n <= max);
         if (!settings.TryGetValue("ip", out string? ip) || !IPAddress.TryParse(ip, out var parsed) ||
             parsed.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork || parsed.ToString() != ip ||
             parsed.GetAddressBytes()[0] is 0 or >= 224)
-            return $"Thiết bị '{device.Name}' cần địa chỉ IPv4.";
+            return $"Device '{device.Name}' requires an IPv4 address.";
         if (type == "Siemens")
         {
             if (!Range("rack", 0, 7) || !Range("slot", 0, 31))
-                return $"'{device.Name}' cần Rack 0–7 và Slot 0–31.";
+                return $"'{device.Name}' requires Rack 0–7 and Slot 0–31.";
         }
         else if (type is "MitsubishiFX5U" or "KeyenceKV8000")
         {
             if (!settings.ContainsKey("port") || !Range("port", 1, 65535))
-                return $"'{device.Name}' cần cổng TCP đã cấu hình trên PLC (1–65535).";
+                return $"'{device.Name}' requires a TCP port configured on the PLC (1–65535).";
         }
         else if (!Range("port", 1, 65535) || (type != "Omron" && !Range("slaveId", 0, 255)))
-            return $"'{device.Name}' cần cổng 1–65535 và Slave ID 0–255.";
+            return $"'{device.Name}' requires Port 1–65535 and Slave ID 0–255.";
         return null;
     }
 
@@ -102,39 +102,39 @@ public static partial class DeviceRules
         int deviceCount = 0, tagCount = 0, retained = 0;
         foreach (var device in devices)
         {
-            if (++deviceCount > MaxDevices) { yield return $"Mỗi Runtime hỗ trợ tối đa {MaxDevices} thiết bị."; yield break; }
-            if (device is null) { yield return "Thiết bị rỗng."; continue; }
+            if (++deviceCount > MaxDevices) { yield return $"Each Runtime supports at most {MaxDevices} devices."; yield break; }
+            if (device is null) { yield return "Device entry is null."; continue; }
             if (ValidateDevice(device) is { } error) { yield return error; continue; }
-            if (!byName.TryAdd(device.Name, device)) yield return $"Trùng tên thiết bị '{device.Name}'.";
+            if (!byName.TryAdd(device.Name, device)) yield return $"Duplicate device name '{device.Name}'.";
         }
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var outputs = new Dictionary<(string Device, string Area, int Position), string>();
         foreach (var tag in routes)
         {
-            if (++tagCount > MaxTags) { yield return $"Mỗi Runtime hỗ trợ tối đa {MaxTags} tag."; yield break; }
+            if (++tagCount > MaxTags) { yield return $"Each Runtime supports at most {MaxTags} tags."; yield break; }
             if (tag is null || string.IsNullOrWhiteSpace(tag.TagName) || tag.TagName.Length > 128 ||
                 tag.TagName != tag.TagName.Trim() || tag.TagName.Any(char.IsControl) || !Enum.IsDefined(tag.Direction)
                 || !Enum.IsDefined(tag.DataType))
             {
-                yield return "Tag thiếu tên, sai kiểu dữ liệu hoặc hướng I/O.";
+                yield return "Tag is missing a name, or has an invalid data type or I/O direction.";
                 continue;
             }
-            if (!names.Add(tag.TagName)) yield return $"Trùng tên tag '{tag.TagName}'.";
+            if (!names.Add(tag.TagName)) yield return $"Duplicate tag name '{tag.TagName}'.";
             if (tag.Retain)
             {
                 if (tag.Direction != TagDirection.Memory || !string.IsNullOrEmpty(tag.Device) || !string.IsNullOrEmpty(tag.Address))
-                    yield return $"RETAIN chỉ dùng với Memory không gán địa chỉ thiết bị · {tag.TagName}.";
+                    yield return $"RETAIN is only allowed on Memory tags without a device address · {tag.TagName}.";
                 if (++retained > MaxRetainedTags)
                 {
-                    yield return $"Mỗi Runtime hỗ trợ tối đa {MaxRetainedTags} tag RETAIN.";
+                    yield return $"Each Runtime supports at most {MaxRetainedTags} RETAIN tags.";
                     yield break;
                 }
             }
             if (tag.Direction == TagDirection.Memory) continue;
             if (string.IsNullOrWhiteSpace(tag.Device) || !byName.TryGetValue(tag.Device, out var device))
             {
-                yield return $"Tag '{tag.TagName}' không có thiết bị phù hợp.";
+                yield return $"Tag '{tag.TagName}' does not reference a configured device.";
                 continue;
             }
             if (!TryAddress(device.DriverType, tag, out var address, out var message))
@@ -149,7 +149,7 @@ public static partial class DeviceRules
                 var key = (endpoint, area, i);
                 if (!outputs.TryAdd(key, tag.TagName))
                 {
-                    yield return $"Output '{tag.TagName}' chồng địa chỉ '{tag.Address}' với '{outputs[key]}' trên '{device.Name}'.";
+                    yield return $"Output '{tag.TagName}' overlaps address '{tag.Address}' with '{outputs[key]}' on '{device.Name}'.";
                     break;
                 }
             }
@@ -186,7 +186,7 @@ public static partial class DeviceRules
             "Y" => (bus, "Coil", 0x0500 + address.Offset),
             "M" when address.Offset < 1536 => (bus, "Coil", 0x0800 + address.Offset),
             "M" => (bus, "Coil", 0xB000 + address.Offset - 1536),
-            _ => throw new InvalidDataException("Vùng ghi Delta không hợp lệ.")
+            _ => throw new InvalidDataException("Invalid Delta write area.")
         };
     }
 
@@ -198,7 +198,7 @@ public static partial class DeviceRules
         bool bit = tag.DataType == TagDataType.Bool;
         bool real = tag.DataType == TagDataType.Real;
         address = default;
-        error = $"Tag '{tag.TagName}' ({tag.Direction} {tag.DataType}) không dùng được địa chỉ '{tag.Address}' trên {type}.";
+        error = $"Tag '{tag.TagName}' ({tag.Direction} {tag.DataType}) cannot use address '{tag.Address}' on {type}.";
         if (raw.Length is 0 or > 128 || raw.Contains('\0')) return false;
 
         switch (type)

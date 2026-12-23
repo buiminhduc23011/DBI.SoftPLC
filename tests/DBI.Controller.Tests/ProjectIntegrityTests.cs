@@ -54,7 +54,7 @@ public class ProjectIntegrityTests
         var changed = new EditingCompiler(() => File.AppendAllText(root.At("Blocks", "Main.cs"), "\n// external"));
         var build = await new ProjectBuildService(changed, new()).BuildAsync(project);
         Assert.False(build.Success);
-        Assert.Contains(build.Issues, item => item.Message.Contains("khi đang build"));
+        Assert.Contains(build.Issues, item => item.Message.Contains("during build"));
     }
 
     private sealed class EditingCompiler(Action edit) : IProjectCompiler

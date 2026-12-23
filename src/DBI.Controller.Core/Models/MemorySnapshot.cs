@@ -81,7 +81,7 @@ public class MemorySnapshot : IMemoryImage, IForceLayer
     }
 
     public void SetFloat(string key, float value) =>
-        _outputStateFloat[key] = float.IsFinite(value) ? value : throw new ArithmeticException($"Real '{key}' không hữu hạn.");
+        _outputStateFloat[key] = float.IsFinite(value) ? value : throw new ArithmeticException($"Real '{key}' is not finite.");
 
     // ── Driver ───────────────────────────────────────────────────────────────────
 
@@ -89,7 +89,7 @@ public class MemorySnapshot : IMemoryImage, IForceLayer
     public void SetRawInput(string key, int value) => Volatile.Read(ref _inputWriteInt)[key] = value;
     public void SetRawInput(string key, float value) =>
         Volatile.Read(ref _inputWriteFloat)[key] = float.IsFinite(value) ? value :
-            throw new ArithmeticException($"Input Real '{key}' không hữu hạn.");
+            throw new ArithmeticException($"Input Real '{key}' is not finite.");
 
     public bool GetRawOutputBool(string key) => _forces.TryGetValue(key, out var forced) && forced is bool b ? b : _outputBufferBool.TryGetValue(key, out var val) && val;
     public int GetRawOutputInt(string key) => _forces.TryGetValue(key, out var forced) && forced is int i ? i : _outputBufferInt.TryGetValue(key, out var val) ? val : 0;
@@ -98,7 +98,7 @@ public class MemorySnapshot : IMemoryImage, IForceLayer
     public void SetForce(string tag, object value)
     {
         if (value is not (bool or int or float)) throw new ArgumentException("Force value must be bool, int, or float.", nameof(value));
-        if (value is float real && !float.IsFinite(real)) throw new ArgumentException("Real phải hữu hạn.", nameof(value));
+        if (value is float real && !float.IsFinite(real)) throw new ArgumentException("Real value must be finite.", nameof(value));
         _forces[tag] = value;
     }
     public int ForceCount => _forces.Count;
@@ -220,9 +220,9 @@ public class MemorySnapshot : IMemoryImage, IForceLayer
 
     // ── Tương thích ngược ────────────────────────────────────────────────────────
 
-    [Obsolete("Dùng SetRawInput(key, value) trên IMemoryImage — driver không cần ép kiểu nữa.")]
+    [Obsolete("Use SetRawInput(key, value) on IMemoryImage — drivers no longer need to cast.")]
     public void SetRawInputBool(string key, bool value) => SetRawInput(key, value);
 
-    [Obsolete("Dùng GetRawOutputs() trên IMemoryImage — driver không cần ép kiểu nữa.")]
+    [Obsolete("Use GetRawOutputs() on IMemoryImage — drivers no longer need to cast.")]
     public IReadOnlyDictionary<string, bool> GetAllOutputs() => _outputBufferBool;
 }

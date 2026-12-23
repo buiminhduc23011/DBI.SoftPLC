@@ -176,7 +176,7 @@ public class IpcServerTests
             var request = IpcFixture.Request(type, type == CommandType.Deploy ? program : null) with { Target = confirmed };
             var response = await client.SendAsync(request);
             Assert.False(response.Ok);
-            Assert.Contains("đã thay đổi", response.Error);
+            Assert.Contains("has changed", response.Error);
         }
         Assert.True((await client.SendAsync(fixture.Targeted(CommandType.Start))).Ok);
     }

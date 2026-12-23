@@ -217,7 +217,7 @@ public class ProjectServiceTests
         var issue = Assert.Single(result.Issues);
         Assert.Equal(IssueSeverity.Error, issue.Severity);
         Assert.Contains("2.0", issue.Message);
-        Assert.Contains("cập nhật", issue.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("update", issue.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public class ProjectServiceTests
 
         Assert.True(result.Success);
         Assert.Contains(result.Issues, i =>
-            i.Severity == IssueSeverity.Warning && i.Target == "Main" && i.Message.Contains("không tồn tại"));
+            i.Severity == IssueSeverity.Warning && i.Target == "Main" && i.Message.Contains("does not exist"));
     }
 
     [Fact]

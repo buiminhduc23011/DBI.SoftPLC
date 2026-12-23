@@ -44,7 +44,7 @@ internal partial class OperatorWindow : Window
         Title = $"{session.Boot.Program.ProjectName}   •   DBI.SoftPLC";
         ProjectName.Text = session.Boot.Program.ProjectName;
         TagTable.ItemsSource = _signals;
-        Identity.Text = $"{session.Pipe}     •     Gói {session.Boot.Revision[..12]}";
+        Identity.Text = $"{session.Pipe}     •     Package {session.Boot.Revision[..12]}";
         UpdateButtons();
         _timer.Tick += Tick;
         Loaded += LoadedWindow;
@@ -82,7 +82,7 @@ internal partial class OperatorWindow : Window
     {
         if (_connecting || _closed) return;
         _connecting = true;
-        Connection.Text = "Đang kết nối";
+        Connection.Text = "Connecting";
         ReconnectButton.Visibility = Visibility.Collapsed;
         UpdateButtons();
         try
@@ -104,11 +104,11 @@ internal partial class OperatorWindow : Window
         Clock.Text = DateTime.Now.ToString("HH:mm:ss");
         if (Stopwatch.GetElapsedTime(_lastResponse).TotalSeconds > 2 && _last != null)
         {
-            ShowAlert("Chưa nhận dữ liệu mới. Kiểm tra Runtime tại máy.");
+            ShowAlert("No fresh data received. Check Runtime on this machine.");
             _last = null;
-            Connection.Text = "Dữ liệu quá hạn";
+            Connection.Text = "Stale Data";
             ConnectionDot.Fill = (Brush)FindResource("Warning");
-            StateLabel.Text = "CHỜ";
+            StateLabel.Text = "WAIT";
             StateBadge.Background = (Brush)FindResource("BorderColor");
             InvalidateValues();
             UpdateButtons();
@@ -130,7 +130,7 @@ internal partial class OperatorWindow : Window
             _online = true;
             _lastResponse = Stopwatch.GetTimestamp();
             _directory = snapshot.DataDirectory;
-            Connection.Text = "Đã kết nối";
+            Connection.Text = "Connected";
             ConnectionDot.Fill = (Brush)FindResource("SignalTeal");
             ReconnectButton.Visibility = Visibility.Collapsed;
             Clock.Text = DateTime.Now.ToString("HH:mm:ss");
@@ -147,23 +147,23 @@ internal partial class OperatorWindow : Window
             {
                 RuntimeState.Running => ("RUN", "#15604E"),
                 RuntimeState.Faulted => ("FAULT", "#922D43"),
-                RuntimeState.NoProgram => ("TRỐNG", "#455368"),
+                RuntimeState.NoProgram => ("NO PROG", "#455368"),
                 _ => ("STOP", "#695023")
             };
             if (status.Transition != null) StateLabel.Text = status.Transition switch
             {
-                "Starting" => "ĐANG CHẠY", "Stopping" => "ĐANG DỪNG", "Deploying" => "ĐANG NẠP",
-                "Resetting" => "ĐANG RESET", _ => "CHỜ"
+                "Starting" => "STARTING", "Stopping" => "STOPPING", "Deploying" => "DEPLOYING",
+                "Resetting" => "RESETTING", _ => "WAIT"
             };
             StateBadge.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(background));
-            ProjectName.Text = status.ProjectName ?? "Chưa nạp chương trình";
-            Identity.Text = $"{_session.Pipe}     •     Phiên bản {Short(status.Revision)}";
-            Footer.Text = $"DBI.SoftPLC {typeof(App).Assembly.GetName().Version?.ToString(3)}     •     Gói {_session.Boot.Program.ProjectName}     •     {Short(_session.Boot.Revision)}";
+            ProjectName.Text = status.ProjectName ?? "No program loaded";
+            Identity.Text = $"{_session.Pipe}     •     Revision {Short(status.Revision)}";
+            Footer.Text = $"DBI.SoftPLC {typeof(App).Assembly.GetName().Version?.ToString(3)}     •     Package {_session.Boot.Program.ProjectName}     •     {Short(_session.Boot.Revision)}";
             Watchdog.Text = $"{settings.WatchdogMs} ms   ×   {settings.WatchdogSensitivity}";
             IoLimit.Text = $"{settings.IoTimeoutMs} ms";
             Health.Text = $"{snapshot.Devices.Count(d => d.State == "Connected")} / {snapshot.Devices.Count}";
             bool canAutoStart = settings.AutoStart && status.Retain == null;
-            AutoRun.Text = canAutoStart ? "Bật" : "Tắt";
+            AutoRun.Text = canAutoStart ? "On" : "Off";
             AutoRun.Foreground = (Brush)FindResource(canAutoStart ? "Warning" : "TextSecondary");
             Period.Text = $"{settings.ScanIntervalMs} ms";
             Scan.Text = status.CycleCount == 0 ? "—" : $"{status.LastScanMs:F3}";
@@ -171,17 +171,17 @@ internal partial class OperatorWindow : Window
             Cycles.Text = $"{status.CycleCount:N0}";
             Forces.Text = status.ForceCount.ToString();
             Forces.Foreground = (Brush)FindResource(status.ForceCount != 0 ? "Error" : "TextSecondary");
-            Peaks.Text = $"Quét lớn nhất  {status.MaxScanMs:F3} ms     •     Jitter lớn nhất  {status.MaxJitterMs:F3} ms";
-            Late.Text = $"Quá hạn  {status.OverrunCount}     •     Lỡ chu kỳ  {status.MissedCycles}";
+            Peaks.Text = $"Max Scan  {status.MaxScanMs:F3} ms     •     Max Jitter  {status.MaxJitterMs:F3} ms";
+            Late.Text = $"Overruns  {status.OverrunCount}     •     Missed Cycles  {status.MissedCycles}";
             Late.Foreground = (Brush)FindResource(status.OverrunCount > 0 || status.MissedCycles > 0 ? "Warning" : "TextSecondary");
 
             var warnings = new List<string>();
             if (status.FaultMessage != null) warnings.Add("FAULT  " + status.FaultMessage);
             if (status.StorageError != null) warnings.Add(status.StorageError);
             if (status.Retain?.Warning is { } review) warnings.Add(review);
-            if (!same) warnings.Add("Phiên bản trong Runtime khác gói đi kèm. Dùng Studio kiểm tra trước khi chạy.");
-            if (status.Maintenance) warnings.Add("Khóa bảo trì .norun đang bật.");
-            if (status.ForceCount > 0) warnings.Add($"Có {status.ForceCount} Force đang áp dụng. Kiểm tra Force Table trong Studio.");
+            if (!same) warnings.Add("Runtime revision differs from the bundled package. Inspect in Studio before running.");
+            if (status.Maintenance) warnings.Add("Maintenance lock (.norun) is active.");
+            if (status.ForceCount > 0) warnings.Add($"{status.ForceCount} Force(s) active. Check Force Table in Studio.");
             ShowAlert(string.Join("\n", warnings));
             UpdateTrace(snapshot.Cycles);
             if (snapshot.Signals != null && same)
@@ -193,7 +193,7 @@ internal partial class OperatorWindow : Window
                      Stopwatch.GetElapsedTime(_lastSignalResponse).TotalSeconds > 2)
             {
                 ClearSignals();
-                if (same && status.State == RuntimeState.Running && status.Transition == null) PageLabel.Text = "Chờ dữ liệu mới";
+                if (same && status.State == RuntimeState.Running && status.Transition == null) PageLabel.Text = "Waiting for fresh data";
             }
             if (DeviceTable.ItemsSource is not IReadOnlyList<DeviceStateInfo> previous || !previous.SequenceEqual(snapshot.Devices))
                 DeviceTable.ItemsSource = snapshot.Devices;
@@ -252,8 +252,8 @@ internal partial class OperatorWindow : Window
             _signals[i].Update(sample);
         }
         if (rebuild) TagTable.Items.Refresh();
-        PageLabel.Text = snapshot.TotalSignals == 0 ? "Không có tag" :
-            $"{_page * PanelProtocol.PageSize + 1}–{_page * PanelProtocol.PageSize + current.Count} / {snapshot.TotalSignals} tag";
+        PageLabel.Text = snapshot.TotalSignals == 0 ? "No tags" :
+            $"{_page * PanelProtocol.PageSize + 1}–{_page * PanelProtocol.PageSize + current.Count} / {snapshot.TotalSignals} tags";
         NextButton.IsEnabled = (_page + 1) * PanelProtocol.PageSize < snapshot.TotalSignals;
         PreviousButton.IsEnabled = _page > 0;
     }
@@ -297,10 +297,10 @@ internal partial class OperatorWindow : Window
         _last = null;
         StateLabel.Text = "OFFLINE";
         StateBadge.Background = ConnectionDot.Fill = (Brush)FindResource("BorderColor");
-        Connection.Text = "Mất kết nối";
-        Footer.Text = "Chưa xác nhận được trạng thái tại máy";
+        Connection.Text = "Disconnected";
+        Footer.Text = "Machine state unconfirmed";
         ReconnectButton.Visibility = Visibility.Visible;
-        ShowAlert(message + "\nRuntime có thể vẫn đang chạy. Kết nối lại chỉ tìm tiến trình đang hoạt động.");
+        ShowAlert(message + "\nRuntime may still be running. Reconnect only attaches to a running process.");
         InvalidateValues();
         UpdateButtons();
     }
@@ -328,10 +328,10 @@ internal partial class OperatorWindow : Window
         if (_closed || _shutdown || _checkOnly || _stopping || (_busy && !stop)) return;
         var seen = _last;
         if (!stop && (seen == null || seen.Revision != _session.Boot.Revision || seen.Transition != null)) return;
-        if (type == CommandType.Start && !Confirm($"Chạy {seen!.ProjectName} · {Short(seen.Revision)} trên {_session.Pipe}?\n" +
+        if (type == CommandType.Start && !Confirm($"Start {seen!.ProjectName} · {Short(seen.Revision)} on {_session.Pipe}?\n" +
             (seen.Retain is { } info ? (info.Warning ?? info.Description) + "\n" : "") +
-            "Kiểm tra đúng máy, các liên động và vùng chuyển động trước khi xác nhận.")) return;
-        if (type == CommandType.Reset && !Confirm("Đã xử lý nguyên nhân lỗi và kiểm tra thiết bị? Reset giữ chương trình ở STOP.")) return;
+            "Verify the machine, interlocks, and motion zones before confirming.")) return;
+        if (type == CommandType.Reset && !Confirm("Have you resolved the fault cause and inspected the equipment? Reset keeps the program in STOP.")) return;
         if (!stop && (_last?.RunId != seen!.RunId || _last.Revision != seen.Revision || _last.State != seen.State)) return;
         if (stop) _stopping = true;
         else _busy = true;
@@ -366,7 +366,7 @@ internal partial class OperatorWindow : Window
     private async void ShutdownRuntime(object sender, RoutedEventArgs e)
     {
         if (!ExitButton.IsEnabled || _last is not { } stopped ||
-            !Confirm("Thoát tiến trình Runtime đã dừng và đóng cửa sổ vận hành?")) return;
+            !Confirm("Exit the stopped Runtime process and close the Operator Panel?")) return;
         if (!ExitButton.IsEnabled || !CommandTarget.From(stopped).Matches(_last)) return;
         _shutdown = true;
         UpdateButtons();
@@ -385,11 +385,11 @@ internal partial class OperatorWindow : Window
         if (_closed || _connecting || _shutdown) return;
         if (_busy || _stopping)
         {
-            MessageBox.Show(this, "Đang chờ phản hồi từ Runtime.", "DBI.SoftPLC");
+            MessageBox.Show(this, "Waiting for response from Runtime.", "DBI.SoftPLC");
             return;
         }
-        if (!Confirm("Chỉ đóng cửa sổ vận hành? Runtime vẫn hoạt động độc lập. Nếu đang RUN, máy tiếp tục chạy.\n" +
-            "Muốn thoát cả hai, chọn Không, STOP rồi chọn Thoát Runtime.")) return;
+        if (!Confirm("Close the Operator Panel only? Runtime continues running independently. If in RUN, the machine keeps running.\n" +
+            "To exit both, choose No, click STOP, then click Exit Runtime.")) return;
         await Dispatcher.Yield(DispatcherPriority.Background);
         await ClosePanelAsync();
     }
@@ -474,7 +474,7 @@ internal partial class OperatorWindow : Window
         public void Update(PanelSignal sample)
         {
             string value = sample.Value switch { "true" => "TRUE", "false" => "FALSE", _ => sample.Value };
-            string force = sample.Forced ? "BẬT" : "";
+            string force = sample.Forced ? "ON" : "";
             if (Display == value && Force == force) return;
             Display = value;
             Force = force;

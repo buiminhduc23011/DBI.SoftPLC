@@ -29,27 +29,27 @@ public static class BlockTemplates
         namespace {{UserNamespace}};
 
         /// <summary>
-        /// Khối chương trình chính (Main / OB1).
-        /// Runtime sẽ gọi Execute() lặp lại theo mỗi chu kỳ quét (Scan Interval).
+        /// Main program block (Main / OB1).
+        /// Runtime calls Execute() repeatedly on each scan cycle (Scan Interval).
         /// </summary>
         public class {{blockName}} : ControllerProgram
         {
-            // Khai báo các khối chức năng (Function Blocks), Timer, Counter dùng chung ở đây
+            // Declare shared Function Blocks, Timers, and Counters here
             // private readonly Conveyor _conveyor = new();
 
-            /// <summary>Chạy trước mỗi lượt RUN. Đặt lại các biến nội bộ và timer cần khởi tạo lại.</summary>
+            /// <summary>Runs before each RUN cycle. Reset internal variables and timers that need re-initialization.</summary>
             public override void OnStart()
             {
             }
 
-            /// <summary>Vòng lặp quét chính — thực thi liên tục mỗi chu kỳ.</summary>
+            /// <summary>Main scan loop — executes continuously every cycle.</summary>
             public override void Execute()
             {
-                // Ví dụ điều khiển cơ bản:
+                // Basic control example:
                 // IO["ConveyorRun"] = IO["StartButton"] && !IO["StopButton"];
             }
 
-            /// <summary>Chạy đúng một lần khi Runtime dừng lại.</summary>
+            /// <summary>Runs once when the Runtime stops.</summary>
             public override void OnStop()
             {
             }
@@ -66,19 +66,19 @@ public static class BlockTemplates
         namespace {{UserNamespace}};
 
         /// <summary>
-        /// Khối chức năng có trạng thái (Function Block).
-        /// Giữ nguyên timer, counter, biến nội bộ giữa các chu kỳ quét.
+        /// Stateful Function Block.
+        /// Preserves timers, counters, and internal state across scan cycles.
         /// </summary>
         public class {{blockName}}
         {
-            // Khai báo Timer, Counter hoặc trạng thái nội bộ tại đây
+            // Declare Timers, Counters, or internal state here
             // private readonly Ton _timer = new();
             // private readonly CounterUp _counter = new();
 
-            /// <summary>Hàm thực thi logic của khối trong mỗi chu kỳ quét.</summary>
+            /// <summary>Executes the block logic on each scan cycle.</summary>
             public void Execute(IOContainer IO)
             {
-                // Viết logic điều khiển tại đây
+                // Write control logic here
             }
         }
         """;
@@ -90,7 +90,7 @@ public static class BlockTemplates
         namespace {{UserNamespace}};
 
         /// <summary>
-        /// Hàm tính toán thuần túy (Function) — không giữ trạng thái giữa các chu kỳ.
+        /// Pure stateless Function — retains no state between scan cycles.
         /// </summary>
         public static class {{blockName}}
         {
@@ -107,7 +107,7 @@ public static class BlockTemplates
         namespace {{UserNamespace}};
 
         /// <summary>
-        /// Khối dữ liệu (Data Block): hằng số công thức, tham số cấu hình máy.
+        /// Data Block: recipe constants and machine configuration parameters.
         /// </summary>
         public static class {{blockName}}
         {
@@ -121,10 +121,10 @@ public static class BlockTemplates
     /// từng máy — không commit.
     /// </summary>
     public const string GitIgnore = """
-        # Layout cửa sổ của DBI.SoftPLC — riêng từng máy, không commit
+        # DBI.SoftPLC window layout — machine-specific, do not commit
         .dbistudio/
 
-        # Kết quả biên dịch
+        # Build outputs
         bin/
         obj/
         """;

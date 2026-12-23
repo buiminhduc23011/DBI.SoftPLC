@@ -34,15 +34,15 @@ public sealed class ColdRestartSwapper : IProgramSwapper
         if (mode == SwapMode.HotReload)
         {
             return Task.FromResult(SwapResult.Failure(
-                "Runtime này chưa hỗ trợ Hot Reload. Dùng Cold Restart: Runtime sẽ dừng, nạp " +
-                "chương trình mới rồi chạy lại.",
+                "This Runtime does not support Hot Reload. Use Cold Restart: Runtime will stop, load " +
+                "the new program, and restart.",
                 ErrorCodes.HotReloadUnsupported));
         }
 
         if (assemblyBytes.Length == 0)
         {
             return Task.FromResult(SwapResult.Failure(
-                "Assembly rỗng — không có gì để nạp.", ErrorCodes.AssemblyLoadFailed));
+                "Assembly is empty — nothing to load.", ErrorCodes.AssemblyLoadFailed));
         }
 
         ct.ThrowIfCancellationRequested();
@@ -58,7 +58,7 @@ public sealed class ColdRestartSwapper : IProgramSwapper
         catch (Exception ex)
         {
             return Task.FromResult(SwapResult.Failure(
-                $"Nạp assembly thất bại: {ex.Message}", ErrorCodes.AssemblyLoadFailed));
+                $"Failed to load assembly: {ex.Message}", ErrorCodes.AssemblyLoadFailed));
         }
     }
 

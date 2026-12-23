@@ -13,7 +13,7 @@ namespace DBI.Controller.Runtime.Drivers;
 public class UnknownDriverException : Exception
 {
     public UnknownDriverException(string driverType, IEnumerable<string> known)
-        : base($"Không nhận ra loại driver '{driverType}'. Loại đang hỗ trợ: {string.Join(", ", known)}.")
+        : base($"Unknown driver type '{driverType}'. Supported types: {string.Join(", ", known)}.")
     {
         DriverType = driverType;
     }

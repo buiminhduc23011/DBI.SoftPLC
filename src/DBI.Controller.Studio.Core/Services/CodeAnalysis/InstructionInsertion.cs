@@ -8,8 +8,8 @@ namespace DBI.Controller.Studio.Core.Services.CodeAnalysis;
 /// <summary>Chèn một trường có trạng thái ở cấp lớp và một lời gọi tại ranh giới câu lệnh.</summary>
 internal sealed record InstructionInsertion(string Source, int Selection, string Instance)
 {
-    private const string ChooseMethod = "Đặt con trỏ trong một hàm quét của lớp, ví dụ Execute hoặc Scan.";
-    private const string ChooseLine = "Chọn dòng trống hoặc đầu câu lệnh trong hàm quét trước khi chèn khối.";
+    private const string ChooseMethod = "Place the cursor inside a scan method of the class, such as Execute or Scan.";
+    private const string ChooseLine = "Select a blank line or statement boundary inside the scan method before inserting a block.";
 
     public static bool TryCreate(string text, int offset, TaskCardItem card,
         out InstructionInsertion? result, out string reason)
@@ -19,7 +19,7 @@ internal sealed record InstructionInsertion(string Source, int Selection, string
         var root = CSharpSyntaxTree.ParseText(text, ControllerCompilation.ParseOptions).GetRoot();
         if (root.ContainsDiagnostics && root.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
         {
-            reason = "Sửa lỗi cú pháp trong khối trước khi chèn lệnh.";
+            reason = "Fix syntax errors in the block before inserting an instruction.";
             return false;
         }
         // Không chèn vào hàm static, lambda, khối khởi tạo hay thân lớp lồng khác.
@@ -37,7 +37,7 @@ internal sealed record InstructionInsertion(string Source, int Selection, string
             {
                 var body = hint[0].Body!;
                 int line = body.CloseBraceToken.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-                reason = $"Đặt con trỏ trong {hint[0].Identifier.ValueText}, ví dụ trước dấu }} ở dòng {line}, rồi chọn {card.Code}.";
+                reason = $"Place the cursor inside {hint[0].Identifier.ValueText}, e.g. before }} on line {line}, then select {card.Code}.";
             }
             return false;
         }
@@ -53,7 +53,7 @@ internal sealed record InstructionInsertion(string Source, int Selection, string
         var trivia = root.FindTrivia(offset);
         // Bấm vào chú thích gợi ý của mẫu cũng chèn lệnh ngay dưới chú thích.
         if (trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) &&
-            trivia.ToString() is "// Viết logic điều khiển tại đây" or "// Ví dụ điều khiển cơ bản:")
+            trivia.ToString() is "// Write control logic here" or "// Basic control example:")
             offset = trivia.Span.End;
         if (trivia.SpanStart < offset && offset < trivia.Span.End &&
             !trivia.IsKind(SyntaxKind.WhitespaceTrivia) && !trivia.IsKind(SyntaxKind.EndOfLineTrivia)) return false;

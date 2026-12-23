@@ -74,7 +74,7 @@ public partial class ShellViewModel : ObservableObject
                 try { EnsureGeneratedCode(Project); }
                 catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
                 {
-                    Inspector.LogDiagnostic($"Chưa cập nhật được mã I/O · {ex.Message}", IssueSeverity.Warning);
+                    Inspector.LogDiagnostic($"Unable to update I/O code · {ex.Message}", IssueSeverity.Warning);
                 }
             }
             foreach (var table in Editors.Documents.OfType<TagTableViewModel>()) table.RefreshDevices();
@@ -110,7 +110,7 @@ public partial class ShellViewModel : ObservableObject
 
     public bool HasActiveForces => ActiveForceCount > 0;
 
-    public string ForceBanner => $"⚠️ {ActiveForceCount} TAG ĐANG BỊ FORCE";
+    public string ForceBanner => $"⚠️ {ActiveForceCount} TAG(S) CURRENTLY FORCED";
 
     partial void OnActiveForceCountChanged(int value)
     {
@@ -141,7 +141,7 @@ public partial class ShellViewModel : ObservableObject
     {
         if (Editors.ActiveDocument is not CodeEditorViewModel editor)
         {
-            Inspector.LogInformation("Mở khối chương trình trước khi chèn lệnh.");
+            Inspector.LogInformation("Open a program block before inserting an instruction.");
             return;
         }
 
@@ -155,7 +155,7 @@ public partial class ShellViewModel : ObservableObject
     {
         if (Editors.ActiveDocument is not CodeEditorViewModel editor)
         {
-            Inspector.LogInformation("Mở khối chương trình trước khi chèn tag.");
+            Inspector.LogInformation("Open a program block before inserting a tag.");
             return;
         }
 
@@ -187,7 +187,7 @@ public partial class ShellViewModel : ObservableObject
 
     public bool IsDarkMode => _theme.IsDark;
 
-    public string ThemeToggleText => _theme.IsDark ? "Giao diện sáng" : "Giao diện tối";
+    public string ThemeToggleText => _theme.IsDark ? "Light Theme" : "Dark Theme";
 
     /// <summary>
     /// Tra <c>ContentId</c> → ViewModel khi AvalonDock khôi phục layout.
@@ -224,7 +224,7 @@ public partial class ShellViewModel : ObservableObject
     {
         var request = _prompt.AskNewProjectLocation();
         if (request == null || !await CanLeaveProjectAsync()) return;
-        TryLoad(() => _projects.CreateNew(request.Directory, request.Name), $"Đã tạo dự án {request.Name}.");
+        TryLoad(() => _projects.CreateNew(request.Directory, request.Name), $"Created project {request.Name}.");
     }
 
     [RelayCommand]
@@ -234,31 +234,31 @@ public partial class ShellViewModel : ObservableObject
     private async Task OpenRecentAsync(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !await CanLeaveProjectAsync()) return;
-        TryLoad(() => _projects.Open(path), $"Đã mở {Path.GetFileNameWithoutExtension(path)}.");
+        TryLoad(() => _projects.Open(path), $"Opened {Path.GetFileNameWithoutExtension(path)}.");
     }
 
     [RelayCommand]
     private async Task OpenDemoAsync()
     {
         if (!await CanLeaveProjectAsync()) return;
-        TryLoad(() => _projects.Open(DemoProject.CopyToDocuments()), "Đã mở bản sao dự án mô phỏng.");
+        TryLoad(() => _projects.Open(DemoProject.CopyToDocuments()), "Opened a copy of the demo project.");
     }
 
     private void TryLoad(Func<ProjectLoadResult> load, string message)
     {
         try { ApplyLoadResult(load(), message); }
-        catch (Exception ex) { ReportError("Mở dự án", ex); }
+        catch (Exception ex) { ReportError("Open Project", ex); }
     }
 
     private async Task<bool> CanLeaveProjectAsync()
     {
         if (IsBusy) return false;
         if (HasUnsavedChanges && !_prompt.Confirm(
-            "Dự án có thay đổi chưa lưu. Bạn muốn bỏ các thay đổi và tiếp tục?", "Đóng dự án")) return false;
+            "The project has unsaved changes. Discard changes and continue?", "Close Project")) return false;
         if (Runtime.State != RuntimeClientState.Disconnected)
         {
-            if (!_prompt.Confirm($"Ngắt kết nối {ConnectedPipe} và đóng dự án?\nNếu đang RUN, Runtime vẫn tiếp tục chạy.",
-                "Đóng dự án") || !await ConfirmCloseWithForcesAsync()) return false;
+            if (!_prompt.Confirm($"Disconnect from {ConnectedPipe} and close the project?\nIf in RUN, the Runtime will keep running.",
+                "Close Project") || !await ConfirmCloseWithForcesAsync()) return false;
             await Runtime.DisconnectAsync();
             ActiveForceCount = 0;
         }
@@ -269,7 +269,7 @@ public partial class ShellViewModel : ObservableObject
     private void TrySaveLayout()
     {
         try { SaveLayout(); }
-        catch (Exception ex) { Inspector.LogInformation($"Không lưu được bố cục · {ex.Message}"); }
+        catch (Exception ex) { Inspector.LogInformation($"Unable to save layout · {ex.Message}"); }
     }
 
     private void ApplyLoadResult(ProjectLoadResult result, string successMessage)
@@ -277,7 +277,7 @@ public partial class ShellViewModel : ObservableObject
         if (!result.Success)
         {
             _prompt.ShowError(
-                string.Join("\n", result.Issues.Select(i => i.Message)), "Không mở được dự án");
+                string.Join("\n", result.Issues.Select(i => i.Message)), "Unable to Open Project");
             Inspector.LogInformation(result.Issues);
             return;
         }
@@ -303,7 +303,7 @@ public partial class ShellViewModel : ObservableObject
 
     private void ProjectChanged()
     {
-        Operation = "Sẵn sàng";
+        Operation = "Ready";
         OnPropertyChanged(nameof(WindowTitle));
         OnPropertyChanged(nameof(RecentProjects));
         OnPropertyChanged(nameof(HasRecentProjects));
@@ -311,7 +311,7 @@ public partial class ShellViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private Task SaveAllAsync() => RunOperationAsync("Lưu", SaveProjectAsync);
+    private Task SaveAllAsync() => RunOperationAsync("Save", SaveProjectAsync);
 
     private async Task SaveProjectAsync()
     {
@@ -323,7 +323,7 @@ public partial class ShellViewModel : ObservableObject
         await Editors.SaveSourcesAsync();
         if (Project != project || (prepared != null && (!Editors.Documents.Contains(dashboard!) ||
             !dashboard!.StillMatches(prepared))) || (prepared == null && Editors.Documents.OfType<ControllerDashboardViewModel>().Any(d => d.IsDirty)))
-            throw new InvalidOperationException("Dự án hoặc cấu hình đã thay đổi khi lưu. Hãy thử lại.");
+            throw new InvalidOperationException("Project or settings changed while saving. Please try again.");
 
         // Một lần ánh xạ theo đối tượng tag gốc. Đổi chỗ hai tên không được đổi hai lần.
         var renames = Editors.Documents.OfType<TagTableViewModel>().SelectMany(t => t.PendingRenames)
@@ -357,7 +357,7 @@ public partial class ShellViewModel : ObservableObject
         _roslynWorkspace.OpenProject(Project);
         TrySaveLayout();
         if (Online is null) StatusBar.AutoStartEnabled = Project.Runtime.AutoStart && !Project.AllTags().Any(t => t.Retain);
-        Report("Đã lưu dự án và các khối đang mở.");
+        Report("Saved project and open blocks.");
     }
 
     [RelayCommand]
@@ -370,7 +370,7 @@ public partial class ShellViewModel : ObservableObject
         _projects.Close();
         ProjectTree.Load(null);
         TaskCards.LoadProject(null);
-        StatusBar.ProjectName = "Chưa mở dự án";
+        StatusBar.ProjectName = "No project open";
         StatusBar.AutoStartEnabled = false;
         ResetBuildState();
         _roslynWorkspace.OpenProject(null);
@@ -503,14 +503,14 @@ public partial class ShellViewModel : ObservableObject
                 var editor = Editors.OpenBlock(block, project.ProjectDirectory);
                 AttachOverlay(editor);
                 editor.GoTo(diagnostic.Line, diagnostic.Column);
-                Operation = $"{diagnostic.Id} · {block.Name} · Dòng {editor.CaretLine}, cột {editor.CaretColumn}";
+                Operation = $"{diagnostic.Id} · {block.Name} · Line {editor.CaretLine}, Col {editor.CaretColumn}";
                 return;
             }
-            Operation = "Không tìm thấy khối nguồn. Hãy Build lại dự án.";
+            Operation = "Source block not found. Please rebuild the project.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Operation = $"Không mở được khối · {ex.Message}";
+            Operation = $"Unable to open block · {ex.Message}";
         }
     }
 
@@ -551,7 +551,7 @@ public partial class ShellViewModel : ObservableObject
     private void ResetLayout()
     {
         _layout?.ResetToDefault();
-        Inspector.LogInformation("Đã khôi phục bố cục mặc định.");
+        Inspector.LogInformation("Restored default layout.");
     }
 
     /// <summary>
@@ -578,7 +578,7 @@ public partial class ShellViewModel : ObservableObject
 
         var file = new FileInfo(LayoutFilePath);
         if (file.LinkTarget != null || file.Directory?.LinkTarget != null)
-            throw new IOException("Đường dẫn bố cục không được là liên kết.");
+            throw new IOException("Layout file path must not be a symbolic link.");
         file.Directory!.Create();
         _layout.Save(LayoutFilePath);
     }
@@ -613,15 +613,15 @@ public partial class ShellViewModel : ObservableObject
             if (choice is null or CloseWithForcesChoice.Cancel) return false;
             if (choice != CloseWithForcesChoice.ClearForcesAndClose) return true;
             if (Runtime.State != RuntimeClientState.Connected)
-                throw new InvalidOperationException("Chưa có kết nối để xóa Force.");
+                throw new InvalidOperationException("Not connected to Runtime to clear Forces.");
             if (runId != Runtime.LastStatus?.RunId || forces == null)
-                throw new InvalidOperationException("Phiên RUN đã thay đổi. Kiểm tra lại Force.");
+                throw new InvalidOperationException("RUN session changed. Check active Forces.");
             await Runtime.ReleaseAllForcesAsync(forces);
             ActiveForceCount = (await Runtime.GetForcesAsync()).Count;
-            if (ActiveForceCount != 0) throw new InvalidOperationException("Runtime vẫn còn Force.");
+            if (ActiveForceCount != 0) throw new InvalidOperationException("Runtime still has active Forces.");
             return true;
         }
-        catch (Exception ex) { ReportError("Kiểm tra Force", ex); return false; }
+        catch (Exception ex) { ReportError("Check Forces", ex); return false; }
     }
 
     public async Task CloseStudioAsync()
@@ -653,10 +653,10 @@ public partial class ShellViewModel : ObservableObject
         if (IsBusy) return;
         ProjectLoadResult result;
         try { result = _projects.AddBlock(request); }
-        catch (Exception ex) { ReportError("Thêm khối", ex); return; }
+        catch (Exception ex) { ReportError("Add Block", ex); return; }
         if (!result.Success)
         {
-            ReportProjectIssues("Không tạo được khối", result.Issues);
+            ReportProjectIssues("Unable to Create Block", result.Issues);
             return;
         }
 
@@ -665,7 +665,7 @@ public partial class ShellViewModel : ObservableObject
         ResetBuildState();
         SelectAndOpenBlock(request.Name.Trim());
         if (Project is not null) _roslynWorkspace.OpenProject(Project);
-        Inspector.LogInformation($"Đã tạo khối '{request.Name}'.");
+        Inspector.LogInformation($"Created block '{request.Name}'.");
     }
 
     [RelayCommand]
@@ -673,14 +673,14 @@ public partial class ShellViewModel : ObservableObject
     {
         if (Project is null || node?.Payload is not CodeBlock block) return;
 
-        string? newName = _prompt.AskText("Đổi tên khối", "Tên mới", block.Name);
+        string? newName = _prompt.AskText("Rename Block", "New name", block.Name);
         if (string.IsNullOrWhiteSpace(newName) || newName == block.Name) return;
 
         if (IsBusy) return;
         var code = Editors.Documents.OfType<CodeEditorViewModel>().ToArray();
         if (code.Any(editor => editor.IsDirty))
         {
-            _prompt.ShowError("Lưu tất cả khối trước khi đổi tên để cập nhật các vị trí gọi.", "Đổi tên khối");
+            _prompt.ShowError("Save all blocks before renaming so references can be updated.", "Rename Block");
             return;
         }
         ProjectLoadResult result;
@@ -689,10 +689,10 @@ public partial class ShellViewModel : ObservableObject
             foreach (var editor in code) editor.RequireUnchanged();
             result = _projects.RenameBlock(block, newName);
         }
-        catch (Exception ex) { ReportError("Đổi tên khối", ex); return; }
+        catch (Exception ex) { ReportError("Rename Block", ex); return; }
         if (!result.Success)
         {
-            ReportProjectIssues("Không đổi được tên khối", result.Issues);
+            ReportProjectIssues("Unable to Rename Block", result.Issues);
             return;
         }
 
@@ -708,7 +708,7 @@ public partial class ShellViewModel : ObservableObject
         ConfigureProjectTree();
         SelectBlock(block);
         if (Project is not null) _roslynWorkspace.OpenProject(Project);
-        Inspector.LogInformation($"Đã đổi tên khối thành '{block.Name}'.");
+        Inspector.LogInformation($"Renamed block to '{block.Name}'.");
     }
 
     [RelayCommand]
@@ -716,7 +716,7 @@ public partial class ShellViewModel : ObservableObject
     {
         if (Project is null || node?.Payload is not CodeBlock block) return;
 
-        if (IsBusy || !_prompt.Confirm($"Đưa '{block.FileName}' vào .dbistudio/Trash và xóa khỏi dự án?", "Xóa khối"))
+        if (IsBusy || !_prompt.Confirm($"Move '{block.FileName}' to .dbistudio/Trash and remove from project?", "Delete Block"))
             return;
         var opened = Editors.Find(block);
         if (opened != null && !Editors.ConfirmClose(opened)) return;
@@ -725,13 +725,13 @@ public partial class ShellViewModel : ObservableObject
             opened?.RequireUnchanged();
             _projects.DeleteBlock(block);
         }
-        catch (Exception ex) { ReportError("Xóa khối", ex); return; }
+        catch (Exception ex) { ReportError("Delete Block", ex); return; }
         if (opened != null) Editors.RemoveClosed(opened);
         ResetBuildState();
         ProjectTree.Load(Project);
         ConfigureProjectTree();
         if (Project is not null) _roslynWorkspace.OpenProject(Project);
-        Inspector.LogInformation($"Đã xóa khối '{block.Name}'.");
+        Inspector.LogInformation($"Deleted block '{block.Name}'.");
     }
 
     [RelayCommand]
@@ -745,7 +745,7 @@ public partial class ShellViewModel : ObservableObject
         ConfigureProjectTree();
         SelectBlock(block);
         if (Project is not null) _roslynWorkspace.OpenProject(Project);
-        Inspector.LogInformation($"Đã đặt '{block.Name}' làm khối Main.");
+        Inspector.LogInformation($"Set '{block.Name}' as Main block.");
     }
 
     [RelayCommand]
@@ -753,13 +753,13 @@ public partial class ShellViewModel : ObservableObject
     {
         if (Project is null) return;
 
-        string? name = _prompt.AskText("Thêm tag table", "Tên bảng tag:", "New Tag Table");
+        string? name = _prompt.AskText("Add Tag Table", "Tag table name:", "New Tag Table");
         if (string.IsNullOrWhiteSpace(name)) return;
 
         var result = _projects.AddTagTable(name);
         if (!result.Success)
         {
-            ReportProjectIssues("Không tạo được tag table", result.Issues);
+            ReportProjectIssues("Unable to Create Tag Table", result.Issues);
             return;
         }
 
@@ -767,7 +767,7 @@ public partial class ShellViewModel : ObservableObject
         ConfigureProjectTree();
         SelectAndOpenTagTable(name.Trim());
         if (Project is not null) _roslynWorkspace.OpenProject(Project);
-        Inspector.LogInformation($"Đã tạo tag table '{name.Trim()}'.");
+        Inspector.LogInformation($"Created tag table '{name.Trim()}'.");
     }
 
     [RelayCommand]
@@ -775,14 +775,14 @@ public partial class ShellViewModel : ObservableObject
     {
         if (Project is null || node?.Payload is not TagTable table) return;
 
-        string? name = _prompt.AskText("Đổi tên tag table", "Tên mới:", table.Name);
+        string? name = _prompt.AskText("Rename Tag Table", "New name:", table.Name);
         if (string.IsNullOrWhiteSpace(name) || string.Equals(name, table.Name, StringComparison.Ordinal)) return;
 
         var tab = Editors.Find(TagTableViewModel.ContentIdFor(table)) as TagTableViewModel;
         var result = _projects.RenameTagTable(table, name);
         if (!result.Success)
         {
-            ReportProjectIssues("Không đổi tên được tag table", result.Issues);
+            ReportProjectIssues("Unable to Rename Tag Table", result.Issues);
             return;
         }
 
@@ -798,7 +798,7 @@ public partial class ShellViewModel : ObservableObject
     {
         if (Project is null || node?.Payload is not TagTable table) return;
 
-        if (!_prompt.Confirm($"Xoá tag table '{table.Name}'?", "Xoá tag table"))
+        if (!_prompt.Confirm($"Delete tag table '{table.Name}'?", "Delete Tag Table"))
             return;
 
         if (Editors.Find(TagTableViewModel.ContentIdFor(table)) is { } opened && !Editors.Close(opened)) return;
@@ -806,7 +806,7 @@ public partial class ShellViewModel : ObservableObject
         var result = _projects.DeleteTagTable(table);
         if (!result.Success)
         {
-            ReportProjectIssues("Không xoá được tag table", result.Issues);
+            ReportProjectIssues("Unable to Delete Tag Table", result.Issues);
             return;
         }
 
@@ -814,7 +814,7 @@ public partial class ShellViewModel : ObservableObject
         ConfigureProjectTree();
         EnsureGeneratedCode(Project);
         if (Project is not null) _roslynWorkspace.OpenProject(Project);
-        Inspector.LogInformation($"Đã xoá tag table '{table.Name}'.");
+        Inspector.LogInformation($"Deleted tag table '{table.Name}'.");
     }
 
     // ── Watch tables (phase-10) ──────────────────────────────────────────────────
@@ -824,19 +824,19 @@ public partial class ShellViewModel : ObservableObject
     {
         if (Project is null) return;
 
-        string? name = _prompt.AskText("Thêm watch table", "Tên bảng watch:", "Watch table_1");
+        string? name = _prompt.AskText("Add Watch Table", "Watch table name:", "Watch table_1");
         if (string.IsNullOrWhiteSpace(name)) return;
 
         var result = _projects.AddWatchTable(name);
         if (!result.Success)
         {
-            ReportProjectIssues("Không tạo được watch table", result.Issues);
+            ReportProjectIssues("Unable to Create Watch Table", result.Issues);
             return;
         }
 
         ProjectTree.Load(Project);
         ConfigureProjectTree();
-        Inspector.LogInformation($"Đã tạo watch table '{name.Trim()}'.");
+        Inspector.LogInformation($"Created watch table '{name.Trim()}'.");
     }
 
     [RelayCommand]
@@ -844,19 +844,19 @@ public partial class ShellViewModel : ObservableObject
     {
         if (Project is null || node?.Payload is not WatchTable table) return;
 
-        string? newName = _prompt.AskText("Đổi tên watch table", "Tên mới:", table.Name);
+        string? newName = _prompt.AskText("Rename Watch Table", "New name:", table.Name);
         if (string.IsNullOrWhiteSpace(newName) || string.Equals(newName, table.Name, StringComparison.Ordinal)) return;
 
         string oldTitle = table.Name;
         if (Editors.Find($"Watch:{oldTitle}")?.IsDirty == true)
         {
-            _prompt.ShowError("Lưu bảng trước khi đổi tên.", "Đổi tên bảng");
+            _prompt.ShowError("Save the table before renaming.", "Rename Watch Table");
             return;
         }
         var result = _projects.RenameWatchTable(table, newName);
         if (!result.Success)
         {
-            ReportProjectIssues("Không đổi tên được watch table", result.Issues);
+            ReportProjectIssues("Unable to Rename Watch Table", result.Issues);
             return;
         }
 
@@ -864,7 +864,7 @@ public partial class ShellViewModel : ObservableObject
 
         ProjectTree.Load(Project);
         ConfigureProjectTree();
-        Inspector.LogInformation($"Đã đổi tên watch table thành '{table.Name}'.");
+        Inspector.LogInformation($"Renamed watch table to '{table.Name}'.");
     }
 
     [RelayCommand]
@@ -872,7 +872,7 @@ public partial class ShellViewModel : ObservableObject
     {
         if (Project is null || node?.Payload is not WatchTable table) return;
 
-        if (!_prompt.Confirm($"Xoá watch table '{table.Name}'?", "Xoá watch table"))
+        if (!_prompt.Confirm($"Delete watch table '{table.Name}'?", "Delete Watch Table"))
             return;
 
         if (Editors.Find($"Watch:{table.Name}") is { } opened && !Editors.Close(opened)) return;
@@ -880,13 +880,13 @@ public partial class ShellViewModel : ObservableObject
         var result = _projects.DeleteWatchTable(table);
         if (!result.Success)
         {
-            ReportProjectIssues("Không xoá được watch table", result.Issues);
+            ReportProjectIssues("Unable to Delete Watch Table", result.Issues);
             return;
         }
 
         ProjectTree.Load(Project);
         ConfigureProjectTree();
-        Inspector.LogInformation($"Đã xoá watch table '{table.Name}'.");
+        Inspector.LogInformation($"Deleted watch table '{table.Name}'.");
     }
 
     private void OnProjectTreeSelectionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -988,7 +988,7 @@ public partial class ShellViewModel : ObservableObject
                 if (_lastBuild != null && (_projects.HasExternalChanges || !_lastBuild.MatchesDisk(project)))
                 {
                     ResetBuildState();
-                    Inspector.LogInformation("Tệp dự án vừa thay đổi. Hãy kiểm tra và build lại.", IssueSeverity.Warning);
+                    Inspector.LogInformation("Project files changed. Review and rebuild.", IssueSeverity.Warning);
                 }
                 if (sender == _blocksWatcher && File.Exists(change.FullPath) &&
                     Path.GetExtension(change.FullPath).Equals(".cs", StringComparison.OrdinalIgnoreCase) &&
@@ -1030,19 +1030,19 @@ public partial class ShellViewModel : ObservableObject
         }
 
         if (_prompt.Confirm(
-                $"Phát hiện tệp khối mới '{Path.GetFileName(absolutePath)}' trong Blocks/. Thêm vào project?",
-                "Thêm khối ngoài Studio"))
+                $"Detected new block file '{Path.GetFileName(absolutePath)}' in Blocks/. Add to project?",
+                "External Block Detected"))
         {
             _projects.AttachExistingBlock(absolutePath);
             ResetBuildState();
             ProjectTree.Load(Project);
             ConfigureProjectTree();
-            Inspector.LogInformation($"Đã thêm '{Path.GetFileNameWithoutExtension(absolutePath)}' vào project.");
+            Inspector.LogInformation($"Added '{Path.GetFileNameWithoutExtension(absolutePath)}' to project.");
             return;
         }
 
         Inspector.LogInformation(
-            $"Phát hiện tệp khối mới '{Path.GetFileName(absolutePath)}' nhưng chưa thêm vào project.",
+            $"Detected new block file '{Path.GetFileName(absolutePath)}' but did not add it to project.",
             IssueSeverity.Warning);
     }
 
@@ -1073,7 +1073,7 @@ public partial class ShellViewModel : ObservableObject
             dashboard.RefreshProject();
 
         if (result.Changed)
-            Inspector.LogInformation("Đã sinh lại Generated/IO.g.cs.");
+            Inspector.LogInformation("Regenerated Generated/IO.g.cs.");
 
         ResetBuildState();
     }

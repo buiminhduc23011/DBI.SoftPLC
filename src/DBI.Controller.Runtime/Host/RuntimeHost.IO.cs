@@ -22,7 +22,7 @@ public sealed partial class RuntimeHost
     {
         if (DeviceRules.ValidateDevice(request.Device) is { } error) return new(false, error);
         if (Interlocked.CompareExchange(ref _testingConnection, 1, 0) != 0)
-            return new(false, "Đang chờ lần thử kết nối trước kết thúc.");
+            return new(false, "Waiting for the previous connection test to finish.");
         // DLL đồng bộ có thể tiếp tục sau timeout. Tác vụ sở hữu driver riêng đến khi ngắt xong.
         var operation = Task.Run(async () =>
         {
@@ -40,13 +40,13 @@ public sealed partial class RuntimeHost
                 }
                 finally { await driver.DisconnectAsync().ConfigureAwait(false); }
             }
-            catch (OperationCanceledException) { return new(false, "Hết thời gian kết nối."); }
+            catch (OperationCanceledException) { return new(false, "Connection timed out."); }
             catch (Exception ex) { return new(false, ex.Message); }
             finally { Volatile.Write(ref _testingConnection, 0); }
         });
         try { return await operation.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false); }
-        catch (TimeoutException) { return new(false, "Không có phản hồi sau 5 giây."); }
-        catch (OperationCanceledException) { return new(false, "Đã hủy thử kết nối."); }
+        catch (TimeoutException) { return new(false, "No response after 5 seconds."); }
+        catch (OperationCanceledException) { return new(false, "Connection test canceled."); }
     }
 
     public IReadOnlyDictionary<string, object> ReadTags() => _memory.SnapshotAll();
@@ -89,36 +89,36 @@ public sealed partial class RuntimeHost
 
     public async Task<WriteTagResponse> ReleaseAllForcesAsync(ReleaseForcesRequest request, CancellationToken ct = default)
     {
-        if (!_control.Wait(0)) return new(false, "Runtime đang đổi trạng thái.");
+        if (!_control.Wait(0)) return new(false, "Runtime is changing state.");
         Task<WriteTagResponse> change;
         int count;
         try
         {
             if (_disposed || State != RuntimeState.Running || _engine.RunId != request.RunId || !_engine.IsRunning)
-                return new(false, "Lượt RUN đã thay đổi.");
-            if (_scheduledChange is { IsCompleted: false }) return new(false, "Đang chờ lệnh trước ở đầu chu kỳ.");
+                return new(false, "RUN session has changed.");
+            if (_scheduledChange is { IsCompleted: false }) return new(false, "Waiting for previous command at scan start.");
             var forced = GetForces();
             count = forced.Count;
             if (request.Expected is not { Count: > 0 } expected || expected.Count != count ||
                 expected.Any(f => f == null || string.IsNullOrWhiteSpace(f.TagName) ||
                     !forced.TryGetValue(f.TagName, out var value) || ProtocolJson.Serialize(value) != f.ValueJson) ||
                 expected.Select(f => f.TagName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != count)
-                return new(false, "Danh sách Force đã thay đổi. Hãy kiểm tra lại.");
+                return new(false, "Force list has changed. Please review and try again.");
             change = _scheduledChange = _engine.ScheduleAsync(new("", false, ChangeKind.ReleaseAll), ct);
         }
         finally { _control.Release(); }
         var result = await change.ConfigureAwait(false);
-        if (result.Ok) Journal.Record("ReleaseAll", $"Đã gỡ đồng thời {count} Force.", "Warning");
+        if (result.Ok) Journal.Record("ReleaseAll", $"Released {count} Force(s) simultaneously.", "Warning");
         return result;
     }
 
     private Task<WriteTagResponse> ModifyAsync(string tagName, string json, ChangeKind op, Guid runId, CancellationToken ct)
     {
-        if (!_control.Wait(0)) return Task.FromResult(new WriteTagResponse(false, "Runtime đang đổi trạng thái."));
+        if (!_control.Wait(0)) return Task.FromResult(new WriteTagResponse(false, "Runtime is changing state."));
         try
         {
             if (runId != Guid.Empty && runId != _engine.RunId)
-                return Task.FromResult(new WriteTagResponse(false, "Lượt RUN đã thay đổi. Hãy kiểm tra lại."));
+                return Task.FromResult(new WriteTagResponse(false, "RUN session has changed. Please review and try again."));
             // Chỉ giữ khóa đến khi đã kiểm tra và đặt lệnh, để STOP luôn có thể hủy lệnh đang chờ.
             return ModifyCoreAsync(tagName, json, op, ct);
         }
@@ -128,30 +128,30 @@ public sealed partial class RuntimeHost
     private async Task<WriteTagResponse> ModifyCoreAsync(string tagName, string json, ChangeKind op, CancellationToken ct)
     {
         if (op != ChangeKind.Simulate && _scheduledChange is { IsCompleted: false })
-            return new(false, "Đang chờ lệnh trước ở đầu chu kỳ.");
+            return new(false, "Waiting for previous command at scan start.");
         var route = Drivers.RoutingTable.Find(tagName);
-        if (route is null) return new(false, $"Tag '{tagName}' không có trong chương trình.");
+        if (route is null) return new(false, $"Tag '{tagName}' does not exist in the program.");
         if (_disposed || State != RuntimeState.Running || Safety.IsFaulted || !_engine.IsRunning)
-            return new(false, "Chỉ sửa giá trị khi Runtime đang chạy.");
+            return new(false, "Tag values can only be modified while Runtime is running.");
         if (op == ChangeKind.Write && route.Direction == TagDirection.Input)
-            return new(false, "Không ghi trực tiếp vào Input.");
+            return new(false, "Cannot write directly to an Input tag.");
         if (op is ChangeKind.Write or ChangeKind.Simulate && _memory.IsForced(route.TagName))
-            return new(false, $"Gỡ Force cho '{route.TagName}' trước khi ghi.");
+            return new(false, $"Release Force on '{route.TagName}' before writing.");
         object value = false;
         if (op != ChangeKind.Release && !TryParseValue(route.DataType, json, out value))
-            return new(false, $"Giá trị không hợp lệ cho '{route.TagName}' kiểu {route.DataType}.");
+            return new(false, $"Invalid value for '{route.TagName}' of type {route.DataType}.");
 
         if (value is int and (< short.MinValue or > short.MaxValue) && route.Direction != TagDirection.Memory &&
             _manifest?.Devices.FirstOrDefault(d => d.Name.Equals(route.Device, StringComparison.OrdinalIgnoreCase)) is { } device &&
             DeviceRules.IsInt16(device.DriverType, route))
-            return new(false, $"'{route.TagName}' dùng thanh ghi Int16. Giá trị phải trong khoảng -32768 đến 32767.");
+            return new(false, $"'{route.TagName}' uses an Int16 register. Value must be between -32768 and 32767.");
 
         if (op == ChangeKind.Simulate)
         {
             // Chỉ sửa nguồn của driver. Ảnh chương trình vẫn được lấy ở đầu vòng quét.
             if (route.Direction != TagDirection.Input || Drivers.Drivers.FirstOrDefault(d =>
                 d.DriverId.Equals(route.Device, StringComparison.OrdinalIgnoreCase)) is not SimulationDriver sim)
-                return new(false, "Chỉ thay đổi được Input của thiết bị Simulation.");
+                return new(false, "Only Input tags on a Simulation device can be modified.");
             switch (value)
             {
                 case bool b: sim.SetInputBool(route.TagName, b); break;
@@ -168,8 +168,8 @@ public sealed partial class RuntimeHost
             if (!result.Ok) return result;
             if (identity != _engine.RunId || !engine.IsRunning || Safety.IsFaulted)
             {
-                Journal.Record(op.ToString(), $"Đã áp dụng {route.TagName} trước khi phiên RUN dừng.", "Warning");
-                return new(false, "Lượt RUN đã dừng sau khi nhận lệnh. Kiểm tra lại trạng thái.");
+                Journal.Record(op.ToString(), $"Applied {route.TagName} before the RUN session stopped.", "Warning");
+                return new(false, "RUN session stopped after receiving the command. Check Runtime status.");
             }
         }
         Journal.Record(op.ToString(), op == ChangeKind.Release ? route.TagName : $"{route.TagName} = {value}",
@@ -179,15 +179,15 @@ public sealed partial class RuntimeHost
 
     public TraceCapture StartTrace(TraceSettings settings)
     {
-        if (!_control.Wait(0)) throw new InvalidOperationException("Runtime đang đổi trạng thái.");
+        if (!_control.Wait(0)) throw new InvalidOperationException("Runtime is changing state.");
         try
         {
             if (_disposed || _shuttingDown || State != RuntimeState.Running || _manifest == null ||
                 settings.RunId != _engine.RunId)
-                throw new InvalidOperationException("Hãy kiểm tra lại lượt RUN trước khi ghi tín hiệu.");
+                throw new InvalidOperationException("Verify the active RUN session before starting a trace.");
             var recorder = new SignalRecorder(settings, _manifest.TagRoutes, _manifest.Revision);
             _engine.StartTrace(recorder);
-            Journal.Record("Trace", $"Bắt đầu ghi {settings.Tags.Count} kênh · {settings.Trigger} · {settings.Samples} mẫu.");
+            Journal.Record("Trace", $"Started trace on {settings.Tags.Count} channel(s) · {settings.Trigger} · {settings.Samples} samples.");
             return recorder.Snapshot();
         }
         finally { _control.Release(); }
@@ -196,14 +196,14 @@ public sealed partial class RuntimeHost
     public TraceCapture ReadTrace(Guid traceId, bool stop = false)
     {
         var result = _engine.ReadTrace(traceId, stop);
-        if (stop) Journal.Record("Trace", $"Dừng ghi tín hiệu · {result.Samples.Count} mẫu.");
+        if (stop) Journal.Record("Trace", $"Stopped trace · {result.Samples.Count} samples.");
         return result;
     }
 
     internal PanelSnapshot ReadPanel(PanelRequest request, string bootRevision)
     {
         if (request.Filter is not { Length: <= 128 } || request.Page < 0 || request.Page > DeviceRules.MaxTags)
-            throw new InvalidDataException("Bộ lọc tín hiệu không hợp lệ.");
+            throw new InvalidDataException("Invalid signal filter.");
         var status = GetStatus();
         var events = request.IncludeEvents ? Journal.Read().Events.Take(100).ToList() : null;
         var cycles = GetCycles(new(request.RunId, request.AfterCycle));

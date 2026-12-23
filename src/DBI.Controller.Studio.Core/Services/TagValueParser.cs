@@ -15,7 +15,7 @@ internal static class TagValueParser
             TagDataType.Int when int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) => n,
             TagDataType.Real when float.TryParse(trimmed.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture,
                 out float f) && float.IsFinite(f) => f,
-            _ => throw new FormatException($"'{text}' không hợp lệ với kiểu {type}.")
+            _ => throw new FormatException($"'{text}' is not a valid {type} value.")
         };
     }
 }

@@ -26,9 +26,9 @@ public sealed record DeploymentBundle(int Format, string Revision, DeployRequest
     public static DeploymentBundle Read(string path)
     {
         if (new FileInfo(path).Length is 0 or > ProtocolConstants.MaxMessageBytes)
-            throw new InvalidDataException("Kích thước gói boot không hợp lệ.");
+            throw new InvalidDataException("Invalid boot package size.");
         var bundle = ProtocolJson.Deserialize<DeploymentBundle>(File.ReadAllText(path));
-        if (bundle == null) throw new InvalidDataException("Gói boot rỗng.");
+        if (bundle == null) throw new InvalidDataException("Boot package is empty.");
         bundle.EnsureValid();
         return bundle;
     }
@@ -38,7 +38,7 @@ public sealed record DeploymentBundle(int Format, string Revision, DeployRequest
         if (Format != 1 || Program is not { StartAfterDeploy: false, AssemblyBytes.Length: > 0 and <= 32 * 1024 * 1024,
                 Mode: SwapMode.ColdRestart, TagRoutes: not null, Devices: not null, Settings: not null }
             || Revision != Hash(Program))
-            throw new InvalidDataException("Gói boot hỏng hoặc sai phiên bản.");
+            throw new InvalidDataException("Boot package is corrupted or has an unsupported format.");
         if (Program.Settings.Validate() is { } error) throw new InvalidDataException(error);
         if (DeviceRules.Validate(Program.Devices, Program.TagRoutes).FirstOrDefault() is { } issue)
             throw new InvalidDataException(issue);

@@ -36,13 +36,13 @@ internal sealed class OutputOwnership : IDisposable
                     var handle = new Mutex(false, $"{prefix}DBI.SoftPLC.Output.v1.{id}", out bool created);
                     owner._held.Add(handle);
                     if (!created)
-                        throw new OutputBusyException($"Không thể RUN. Runtime khác đang giữ quyền ghi {detail}. " +
-                            "Kiểm tra Runtime đó và trạng thái thiết bị trước khi thử lại.");
+                        throw new OutputBusyException($"Cannot start RUN. Another Runtime holds output ownership for {detail}. " +
+                            "Check that Runtime and the device state before retrying.");
                 }
                 catch (Exception e) when (e is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
                 {
-                    throw new OutputBusyException($"Không thể xác nhận quyền ghi {detail}. " +
-                        "Kiểm tra các Runtime và quyền Windows trên máy.", e);
+                    throw new OutputBusyException($"Unable to verify output ownership for {detail}. " +
+                        "Check running Runtimes and Windows permissions on this machine.", e);
                 }
             }
             return owner;

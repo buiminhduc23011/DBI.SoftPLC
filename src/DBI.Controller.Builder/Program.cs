@@ -7,12 +7,12 @@ if (args is ["--restore", var archive, var folder])
     {
         var restored = await ProjectArchive.RestoreAsync(archive, folder);
         Console.WriteLine(restored.ProjectPath);
-        Console.WriteLine($"Bản nguồn · {restored.Revision ?? "chưa Build"}");
+        Console.WriteLine($"Source archive · {restored.Revision ?? "not built"}");
         return 0;
     }
     catch (Exception ex)
     {
-        Console.Error.WriteLine($"Khôi phục thất bại · {ex.Message}");
+        Console.Error.WriteLine($"Restore failed · {ex.Message}");
         return 1;
     }
 }
@@ -50,6 +50,6 @@ try
 }
 catch (Exception ex)
 {
-    Console.Error.WriteLine($"Build thất bại · {ex.Message}");
+    Console.Error.WriteLine($"Build failed · {ex.Message}");
     return 1;
 }

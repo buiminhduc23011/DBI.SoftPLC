@@ -18,7 +18,7 @@ public sealed partial class DeploymentReviewViewModel : ObservableObject, IDispo
     private bool Matches => Comparison.Matches(_shell.Online) && _shell.SameTarget && _shell.BuiltRevision == Comparison.Revision;
     public bool IsCurrent => !_stale && Matches;
     public bool CanApply => !Comparison.ReadOnly && IsCurrent && !Exporting;
-    public string[] Groups { get; } = ["Thay đổi", "Mọi Output", "Mọi RETAIN", "Chương trình", "Thiết bị", "Tất cả"];
+    public string[] Groups { get; } = ["Changes", "All Outputs", "All RETAIN", "Program", "Devices", "All"];
     [ObservableProperty] private string _filter = "";
     [ObservableProperty] private int _group;
     [ObservableProperty] private IReadOnlyList<DeploymentDifference> _visible = [];
@@ -35,8 +35,8 @@ public sealed partial class DeploymentReviewViewModel : ObservableObject, IDispo
         Validate();
     }
 
-    public string Result => Visible.Count > 0 ? $"{Visible.Count:N0} dòng" :
-        Group == 0 && Filter.Length == 0 && Comparison.IsSame ? "Cùng phiên bản" : "Không có dòng phù hợp";
+    public string Result => Visible.Count > 0 ? $"{Visible.Count:N0} row(s)" :
+        Group == 0 && Filter.Length == 0 && Comparison.IsSame ? "Same revision" : "No matching rows";
 
     private void Observe(object? sender, PropertyChangedEventArgs e)
     {
@@ -63,8 +63,8 @@ public sealed partial class DeploymentReviewViewModel : ObservableObject, IDispo
             0 => row.Changed,
             1 => row.Output,
             2 => row.Retain,
-            3 => row.Group == "Chương trình",
-            4 => row.Group == "Thiết bị",
+            3 => row.Group == "Program",
+            4 => row.Group == "Device",
             _ => true
         }).Where(row => text.Length == 0 || row.Contains(text)).ToArray();
         OnPropertyChanged(nameof(Result));
@@ -79,9 +79,9 @@ public sealed partial class DeploymentReviewViewModel : ObservableObject, IDispo
             var file = _prompt.AskCsvPath($"{ControllerPackageBuilder.FileStem(Comparison.ProjectName)}-Compare-{DateTime.Now:yyyyMMdd-HHmmss}");
             if (file == null) return;
             if (!string.Equals(Path.GetExtension(file), ".csv", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Hãy chọn tệp .csv.");
+                throw new InvalidDataException("Please select a .csv file.");
             await Task.Run(() => AtomicFile.WriteText(file, ToCsv(Comparison)));
-            Notice = $"Đã xuất {Comparison.Rows.Count:N0} dòng · {Path.GetFileName(file)}";
+            Notice = $"Exported {Comparison.Rows.Count:N0} row(s) · {Path.GetFileName(file)}";
         }
         catch (Exception ex) { Notice = ex.Message; }
         finally { Exporting = false; }

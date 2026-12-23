@@ -14,5 +14,5 @@ public class EmptyStringToVisibilityConverter : IValueConverter
         string.IsNullOrEmpty(value as string) ? Visibility.Visible : Visibility.Collapsed;
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException("Chỉ dùng một chiều.");
+        throw new NotSupportedException("One-way binding only.");
 }

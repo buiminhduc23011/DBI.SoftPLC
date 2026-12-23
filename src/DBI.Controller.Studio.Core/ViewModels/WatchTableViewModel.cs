@@ -21,7 +21,7 @@ public sealed partial class WatchRowViewModel : ObservableObject
         IsMissing = missing;
         if (missing)
         {
-            ValueText = "Thiếu tag";
+            ValueText = "Missing tag";
             ApplyStale(true);
         }
     }
@@ -34,8 +34,8 @@ public sealed partial class WatchRowViewModel : ObservableObject
     /// <summary>Task 10.4 — tag Input do driver ghi đè mỗi chu kỳ nên không sửa được.</summary>
     public bool CanModify => !IsMissing && Direction is TagDirection.Output or TagDirection.Memory;
     public string ModifyToolTip => CanModify
-        ? "Ghi một lần vào tag."
-        : "Tag Input không sửa được: driver ghi đè giá trị mỗi chu kỳ (20ms). Dùng Force Table nếu cần ép giá trị.";
+        ? "Write value once to tag."
+        : "Input tags cannot be modified: the driver overwrites the value every cycle (20ms). Use Force Table to override.";
 
     [ObservableProperty] private string _valueText = "—";
     [ObservableProperty] private DateTimeOffset? _updatedAt;
@@ -52,7 +52,7 @@ public sealed partial class WatchRowViewModel : ObservableObject
     /// <summary>Task 11.4 — tag đang bị force: icon 🔒 + nền hồng nhạt, không thể bỏ sót.</summary>
     [ObservableProperty] private bool _isForced;
 
-    public string ForcedToolTip => "Tag này đang bị FORCE — giá trị bị ghi đè liên tục bất kể logic. Gỡ trong Force Table.";
+    public string ForcedToolTip => "This tag is currently FORCED — its value is continuously overridden regardless of logic. Unforce in the Force Table.";
 
     [ObservableProperty] private string _modifyText = "";
 
@@ -126,8 +126,8 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
 
     public ObservableCollection<WatchRowViewModel> Rows { get; } = new();
     [ObservableProperty, NotifyPropertyChangedFor(nameof(MonitoringLabel))] private bool _monitoring;
-    public string MonitoringLabel => !Monitoring ? "Theo dõi" :
-        _matches ? "Dừng theo dõi" : "Chờ đồng bộ";
+    public string MonitoringLabel => !Monitoring ? "Monitor" :
+        _matches ? "Stop Monitoring" : "Waiting for Sync";
 
     // Việc nạp hoặc đổi metadata không được làm một ô cũ ghi sang tag có ý nghĩa mới.
     internal override void OnProjectSaved()
@@ -239,10 +239,10 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
     public string? AddDeviceTag(DeviceTagItem item)
     {
         if (!item.IsMapped)
-            return $"'{item.Name}' chưa map device/address — hãy kéo nó vào Tag Table trước.";
+            return $"'{item.Name}' is not mapped to a device/address — drag it into the PLC Tag Table first.";
 
         if (Rows.Any(r => r.Name.Equals(item.Name, StringComparison.OrdinalIgnoreCase)))
-            return $"'{item.Name}' đã có trong bảng watch.";
+            return $"'{item.Name}' is already in the watch table.";
 
         var tag = _project.AllTags().FirstOrDefault(t => t.Name.Equals(item.Name, StringComparison.OrdinalIgnoreCase));
         Rows.Add(new WatchRowViewModel(tag?.Name ?? item.Name, tag?.DataType ?? TagDataType.Bool, tag?.Direction ?? TagDirection.Memory));
@@ -262,17 +262,17 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
         try
         {
             if (CanWrite?.Invoke() == false)
-                throw new InvalidOperationException("Cần RUN và bản build khớp với Runtime trước khi ghi.");
+                throw new InvalidOperationException("RUN state and an In Sync build are required before writing.");
             var runId = _runtime.LastStatus?.RunId;
             object value = TagValueParser.Parse(row.DataType, row.ModifyText);
             if (row.Direction == TagDirection.Output && Prompt is not null &&
-                !Prompt.Confirm($"Ghi trực tiếp {row.Name} = {value} có thể kích hoạt đầu ra. Tiếp tục?", "Ghi đầu ra"))
+                !Prompt.Confirm($"Writing {row.Name} = {value} directly may energize an output. Continue?", "Write Output"))
                 return;
             if (CanWrite?.Invoke() == false || runId != _runtime.LastStatus?.RunId ||
                 !ReferenceEquals(_byName.GetValueOrDefault(row.Name), row)) return;
             var result = await _runtime.WriteTagAsync(row.Name, value);
-            if (!result.Ok) throw new InvalidOperationException(result.Error ?? "Ghi tag thất bại.");
-            Notice?.Invoke(this, ($"Đã ghi '{row.Name}' = {value}.", IssueSeverity.Warning));
+            if (!result.Ok) throw new InvalidOperationException(result.Error ?? "Tag write failed.");
+            Notice?.Invoke(this, ($"Wrote '{row.Name}' = {value}.", IssueSeverity.Warning));
         }
         catch (Exception ex) { Notice?.Invoke(this, (ex.Message, IssueSeverity.Error)); }
     }

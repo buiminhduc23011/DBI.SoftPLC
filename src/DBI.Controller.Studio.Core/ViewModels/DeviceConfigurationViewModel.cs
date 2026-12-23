@@ -20,7 +20,7 @@ public sealed partial class DeviceRowViewModel : ObservableObject
 
     public string Name => Device.Name;
     public string DriverType => Device.DriverType;
-    public string SettingsSummary => $"{Device.Settings.Count} tham số";
+    public string SettingsSummary => $"{Device.Settings.Count} setting(s)";
 
     [ObservableProperty] private string _statusText = "—";
     [ObservableProperty] private string _statusDetail = "";
@@ -33,7 +33,7 @@ public sealed partial class DeviceRowViewModel : ObservableObject
         if (state is null)
         {
             StatusText = "?";
-            StatusDetail = "Chưa nhận được trạng thái từ Runtime.";
+            StatusDetail = "No status received from Runtime yet.";
             StatusColorKey = "MutedColor";
             return;
         }
@@ -84,7 +84,7 @@ public partial class DeviceConfigurationViewModel : DocumentViewModelBase, IDisp
         ProjectService projects,
         IRuntimeClient runtime,
         IUserPrompt prompt)
-        : base("DeviceConfiguration", "Thiết bị")
+        : base("DeviceConfiguration", "Device Configuration")
     {
         _project = project;
         _projects = projects;
@@ -131,7 +131,7 @@ public partial class DeviceConfigurationViewModel : DocumentViewModelBase, IDisp
         if (descriptor is null || !Regex.IsMatch(NewDeviceName, "^[A-Za-z_][A-Za-z0-9_]*$") ||
             _project.Devices.Any(d => d.Name.Equals(NewDeviceName, StringComparison.OrdinalIgnoreCase)))
         {
-            _prompt.ShowError("Tên thiết bị phải duy nhất, bắt đầu bằng chữ hoặc _ và không chứa khoảng trắng.", "Thêm thiết bị");
+            _prompt.ShowError("Device name must be unique, start with a letter or _, and contain no spaces.", "Add Device");
             return;
         }
 
@@ -158,7 +158,7 @@ public partial class DeviceConfigurationViewModel : DocumentViewModelBase, IDisp
         if (SelectedDevice is null) return;
         var result = _projects.DeleteDevice(SelectedDevice);
         if (result.Success) { Refresh(); IsDirty = true; }
-        else _prompt.ShowError(string.Join(Environment.NewLine, result.Issues.Select(i => i.Message)), "Xóa thiết bị");
+        else _prompt.ShowError(string.Join(Environment.NewLine, result.Issues.Select(i => i.Message)), "Delete Device");
     }
 
     /// <summary>
@@ -177,13 +177,13 @@ public partial class DeviceConfigurationViewModel : DocumentViewModelBase, IDisp
             var spec = new DeviceSpec(device.Name, device.DriverType, new Dictionary<string, string>(device.Settings));
             if (DeviceRules.ValidateDevice(spec) is { } error) throw new InvalidDataException(error);
             if (_runtime is not FakeRuntimeClient && _runtime.State != RuntimeClientState.Connected)
-                throw new InvalidOperationException("Hãy kết nối Runtime trước khi thử thiết bị.");
+                throw new InvalidOperationException("Connect to Runtime before testing a device.");
             var result = await _runtime.TestDeviceConnectionAsync(spec);
 
-            if (result.Ok) _prompt.ShowInformation($"Kết nối tới '{device.Name}' thành công.", "Thử kết nối");
-            else _prompt.ShowError($"Kết nối tới '{device.Name}' thất bại:\n{result.Error}", "Thử kết nối");
+            if (result.Ok) _prompt.ShowInformation($"Connection to '{device.Name}' succeeded.", "Test Connection");
+            else _prompt.ShowError($"Connection to '{device.Name}' failed:\n{result.Error}", "Test Connection");
         }
-        catch (Exception ex) { _prompt.ShowError(ex.Message, "Thử kết nối"); }
+        catch (Exception ex) { _prompt.ShowError(ex.Message, "Test Connection"); }
         finally
         {
             IsTestingConnection = false;

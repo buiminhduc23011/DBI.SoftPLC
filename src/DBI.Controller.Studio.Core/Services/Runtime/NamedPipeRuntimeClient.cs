@@ -105,7 +105,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         try
         {
             if (!target.IsLocal || !ProtocolConstants.IsValidPipeName(target.PipeName))
-                throw new InvalidOperationException("Chỉ hỗ trợ Named Pipe cục bộ với tên hợp lệ.");
+                throw new InvalidOperationException("Only local Named Pipes with a valid name are supported.");
 
             transport = _transportFactory(target.PipeName, ".");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -113,11 +113,11 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
             await transport.ConnectAsync(timeout.Token).ConfigureAwait(false);
             var hello = await HandshakeAsync(transport, timeout.Token).ConfigureAwait(false);
             if (hello?.ProtocolVersion != ProtocolConstants.ProtocolVersion)
-                throw new InvalidOperationException("Studio và Runtime khác phiên bản giao thức.");
+                throw new InvalidOperationException("Studio and Runtime protocol versions do not match.");
 
             var status = await transport.SendAsync(NewRequest(CommandType.GetStatus), timeout.Token).ConfigureAwait(false);
             if (!status.Ok || ProtocolJson.Deserialize<StatusResponse>(status.PayloadJson) is not { } initial)
-                throw new InvalidOperationException(status.Error ?? "Không đọc được trạng thái Runtime.");
+                throw new InvalidOperationException(status.Error ?? "Failed to read Runtime status.");
 
             _transport = transport;
             transport = null;
@@ -135,7 +135,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         {
             SetState(RuntimeClientState.Disconnected);
             if (ct.IsCancellationRequested) throw;
-            RaiseConnectionLost($"Không kết nối được Runtime · {ex.Message}");
+            RaiseConnectionLost($"Cannot connect to Runtime · {ex.Message}");
             return false;
         }
         finally
@@ -154,7 +154,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
 
         if (!response.Ok)
         {
-            RaiseConnectionLost(response.Error ?? "Handshake bị từ chối.");
+            RaiseConnectionLost(response.Error ?? "Handshake rejected.");
             return null;
         }
 
@@ -199,7 +199,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
         {
             // Mất kết nối giữa lúc deploy: trả lỗi rõ ràng chứ không treo UI mãi mãi.
-            return new DeployResult(false, $"Mất kết nối tới Runtime giữa lúc nạp chương trình: {ex.Message}");
+            return new DeployResult(false, $"Lost connection to Runtime during deployment: {ex.Message}");
         }
     }
 
@@ -210,7 +210,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
     private IpcRequest TargetedRequest(CommandType type, CommandTarget? target, object? payload = null)
     {
         if (LastStatus is not { Transition: null } status || target != null && !target.Matches(status))
-            throw new InvalidOperationException("Phiên Runtime đã đổi. Kiểm tra lại trước khi thao tác.");
+            throw new InvalidOperationException("Runtime session changed. Verify state before proceeding.");
         return NewRequest(type, payload) with { Target = target ?? CommandTarget.From(status) };
     }
 
@@ -220,7 +220,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         var response = await SendAsync(request, ct).ConfigureAwait(false);
 
         if (!response.Ok)
-            throw new InvalidOperationException(response.Error ?? $"Lệnh {type} thất bại.");
+            throw new InvalidOperationException(response.Error ?? $"Command {type} failed.");
 
         var status = ProtocolJson.Deserialize<StatusResponse>(response.PayloadJson);
         if (status is not null) PublishStatus(status);
@@ -248,7 +248,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         var report = ProtocolJson.Deserialize<RuntimeDiagnostics>(response.PayloadJson);
         if (report == null || !target.Matches(report.Status) || target.RunId != report.Cycles.RunId ||
             !string.Equals(report.Pipe, _target?.PipeName, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Báo cáo không khớp với phiên Runtime đã chọn.");
+            throw new InvalidOperationException("Diagnostic report does not match the selected Runtime session.");
         return report;
     }
 
@@ -258,7 +258,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         if (!response.Ok) throw new InvalidOperationException(response.Error);
         var data = ProtocolJson.Deserialize<DeploymentInfo>(response.PayloadJson);
         if (data?.Target != target || !target.Matches(LastStatus))
-            throw new InvalidOperationException("Phiên Runtime đã thay đổi. Hãy đối chiếu lại.");
+            throw new InvalidOperationException("Runtime session changed. Please compare again.");
         return data;
     }
 
@@ -273,7 +273,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         var response = await SendAsync(NewRequest(type, payload), ct).ConfigureAwait(false);
         if (!response.Ok) throw new InvalidOperationException(response.Error);
         return ProtocolJson.Deserialize<TraceCapture>(response.PayloadJson)
-            ?? throw new InvalidDataException("Không đọc được bản ghi tín hiệu.");
+            ?? throw new InvalidDataException("Failed to read signal trace.");
     }
 
     public async Task<CycleBatch> GetCyclesAsync(CycleRequest request, CancellationToken ct = default)
@@ -281,7 +281,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         var response = await SendAsync(NewRequest(CommandType.GetCycles, request), ct).ConfigureAwait(false);
         if (!response.Ok) throw new InvalidOperationException(response.Error);
         return ProtocolJson.Deserialize<CycleBatch>(response.PayloadJson)
-            ?? throw new InvalidDataException("Không đọc được dữ liệu chu kỳ.");
+            ?? throw new InvalidDataException("Failed to read cycle data.");
     }
 
     public async Task<IReadOnlyList<RuntimeEvent>> GetEventsAsync(CancellationToken ct = default)
@@ -342,24 +342,24 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
     {
         var payload = new ReleaseForcesRequest(ExpectedRunId(), [.. expected]);
         var response = await SendAsync(NewRequest(CommandType.ReleaseAllForces, payload), ct).ConfigureAwait(false);
-        if (!response.Ok) throw new InvalidOperationException(response.Error ?? "Gỡ Force thất bại.");
+        if (!response.Ok) throw new InvalidOperationException(response.Error ?? "Unforce failed.");
     }
 
     public async Task<IReadOnlyList<ForceInfo>> GetForcesAsync(CancellationToken ct = default)
     {
         var response = await SendAsync(NewRequest(CommandType.GetForceList), ct).ConfigureAwait(false);
-        if (!response.Ok) throw new InvalidOperationException(response.Error ?? "Không truy vấn được danh sách Force.");
+        if (!response.Ok) throw new InvalidOperationException(response.Error ?? "Failed to query Force list.");
         return ProtocolJson.Deserialize<ForceListResponse>(response.PayloadJson)?.Forces
-            ?? throw new InvalidDataException("Danh sách Force không hợp lệ.");
+            ?? throw new InvalidDataException("Invalid Force list data.");
     }
 
     public async Task<IReadOnlyList<DeviceStateInfo>> GetDeviceStatesAsync(CancellationToken ct = default)
     {
         var response = await SendAsync(NewRequest(CommandType.GetDeviceStates), ct).ConfigureAwait(false);
 
-        if (!response.Ok) throw new InvalidOperationException(response.Error ?? "Không truy vấn được trạng thái thiết bị.");
+        if (!response.Ok) throw new InvalidOperationException(response.Error ?? "Failed to query device states.");
         return ProtocolJson.Deserialize<DeviceStatesResponse>(response.PayloadJson)?.Devices
-            ?? throw new InvalidDataException("Dữ liệu trạng thái thiết bị không hợp lệ.");
+            ?? throw new InvalidDataException("Invalid device state data.");
     }
 
     public async Task<TestConnectionResponse> TestDeviceConnectionAsync(DeviceSpec device, CancellationToken ct = default)
@@ -368,10 +368,10 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
             NewRequest(CommandType.TestDeviceConnection, new TestConnectionRequest(device)), ct).ConfigureAwait(false);
 
         if (!response.Ok)
-            return new TestConnectionResponse(false, response.Error ?? "Test kết nối thất bại.");
+            return new TestConnectionResponse(false, response.Error ?? "Connection test failed.");
 
         return ProtocolJson.Deserialize<TestConnectionResponse>(response.PayloadJson)
-            ?? new TestConnectionResponse(false, "Runtime trả về payload không đọc được.");
+            ?? new TestConnectionResponse(false, "Runtime returned an unreadable payload.");
     }
 
     public async Task<WriteTagResponse> WriteTagAsync(string tagName, object value, CancellationToken ct = default)
@@ -382,21 +382,21 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
 
         return response.Ok
             ? new WriteTagResponse(true, null)
-            : new WriteTagResponse(false, response.Error ?? "Ghi tag thất bại.");
+            : new WriteTagResponse(false, response.Error ?? "Tag write failed.");
     }
 
     private Guid ExpectedRunId() => LastStatus is { State: RuntimeState.Running, Transition: null } online && online.RunId != Guid.Empty
-        ? online.RunId : throw new InvalidOperationException("Cần đúng phiên RUN để thay đổi tín hiệu.");
+        ? online.RunId : throw new InvalidOperationException("An active RUN session is required to modify signals.");
 
     private static IpcRequest NewRequest(CommandType type, object? payload = null) =>
         new(Guid.NewGuid().ToString("N"), type, payload is null ? null : ProtocolJson.Serialize(payload));
 
     private async Task<IpcResponse> SendAsync(IpcRequest request, CancellationToken ct)
     {
-        var transport = _transport ?? throw new InvalidOperationException("Chưa kết nối tới Runtime.");
+        var transport = _transport ?? throw new InvalidOperationException("Not connected to Runtime.");
         var response = await transport.SendAsync(request, ct).ConfigureAwait(false);
         if (transport != _transport || State != RuntimeClientState.Connected)
-            throw new IOException("Phiên kết nối Runtime đã đổi.");
+            throw new IOException("Runtime connection session changed.");
         return response;
     }
 
@@ -412,7 +412,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
                 heartbeat.CancelAfter(TimeSpan.FromSeconds(4));
                 var response = await SendAsync(NewRequest(CommandType.GetStatus), heartbeat.Token).ConfigureAwait(false);
                 if (!response.Ok || ProtocolJson.Deserialize<StatusResponse>(response.PayloadJson) is not { } status)
-                    throw new InvalidDataException(response.Error ?? "Runtime không trả về trạng thái.");
+                    throw new InvalidDataException(response.Error ?? "Runtime did not return a status.");
                 PublishStatus(status);
 
                 await Task.Delay(StatusPollIntervalMs, ct).ConfigureAwait(false);
@@ -423,7 +423,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
             }
             catch (Exception ex)
             {
-                if (!ct.IsCancellationRequested) HandleConnectionDropped($"Mất kết nối tới Runtime · {ex.Message}");
+                if (!ct.IsCancellationRequested) HandleConnectionDropped($"Lost connection to Runtime · {ex.Message}");
                 return;
             }
         }
@@ -492,7 +492,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         }
         catch (Exception ex)
         {
-            if (!ct.IsCancellationRequested) HandleConnectionDropped($"Mất luồng dữ liệu từ Runtime · {ex.Message}");
+            if (!ct.IsCancellationRequested) HandleConnectionDropped($"Lost data stream from Runtime · {ex.Message}");
         }
     }
 
@@ -567,7 +567,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
                 if (_subscribed.Count == 0 || ct.IsCancellationRequested) return;
                 var reply = await SendAsync(NewRequest(CommandType.SubscribeTags,
                     new SubscribeTagsRequest([.. _subscribed.Keys])), ct).ConfigureAwait(false);
-                if (!reply.Ok) throw new InvalidDataException(reply.Error ?? "Không đọc được tín hiệu.");
+                if (!reply.Ok) throw new InvalidDataException(reply.Error ?? "Failed to read signals.");
             }
             finally { _subscriptions.Release(); }
         }

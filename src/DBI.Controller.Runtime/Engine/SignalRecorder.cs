@@ -33,19 +33,19 @@ internal sealed class SignalRecorder
     {
         if (settings.Tags is not { Count: >= 1 and <= TraceSettings.MaxSignals } tags ||
             tags.Any(string.IsNullOrWhiteSpace) || tags.Distinct(StringComparer.OrdinalIgnoreCase).Count() != tags.Count)
-            throw new ArgumentException("Chọn từ 1 đến 8 tag khác nhau.");
+            throw new ArgumentException("Select between 1 and 8 distinct tags.");
         if (!Enum.IsDefined(settings.Trigger) || !double.IsFinite(settings.Threshold) ||
             settings.Samples is < 2 or > TraceSettings.MaxSamples || settings.PreTrigger < 0 || settings.PreTrigger >= settings.Samples)
-            throw new ArgumentException("Kiểm tra ngưỡng, số mẫu và số mẫu trước kích hoạt.");
+            throw new ArgumentException("Check threshold, sample count, and pre-trigger sample count.");
         _channels = tags.Select(name =>
         {
             var tag = routes.FirstOrDefault(t => string.Equals(t.TagName, name, StringComparison.OrdinalIgnoreCase))
-                ?? throw new ArgumentException($"Không có tag '{name}' trong chương trình.");
+                ?? throw new ArgumentException($"Tag '{name}' does not exist in the program.");
             return new TraceChannel(tag.TagName, tag.DataType);
         }).ToArray();
         _triggerIndex = Array.FindIndex(_channels, t => t.Name.Equals(settings.TriggerTag, StringComparison.OrdinalIgnoreCase));
         if (settings.Trigger != TraceTrigger.Immediate && _triggerIndex < 0)
-            throw new ArgumentException("Chọn một kênh đã thêm để kích hoạt.");
+            throw new ArgumentException("Select an added channel as the trigger.");
         bool direct = settings.Trigger == TraceTrigger.Immediate;
         _settings = settings with
         {
@@ -141,6 +141,6 @@ internal sealed class SignalRecorder
                 trigger == 0 ? TraceState.Waiting : TraceState.Recording;
             return new(Id, _settings with { Tags = [.. _settings.Tags] }, [.. _channels], state, triggerCycle, samples, _revision);
         }
-        throw new IOException("Ảnh ghi đang cập nhật. Hãy đọc lại.");
+        throw new IOException("Trace buffer is currently updating. Try reading again.");
     }
 }

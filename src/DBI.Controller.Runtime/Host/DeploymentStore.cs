@@ -82,7 +82,7 @@ public sealed class DeploymentStore
             AtomicFile.WriteText(InhibitPath, "deploy");
             var manifest = new DeploymentManifest(
                 bundle.Program.TagRoutes, bundle.Program.Devices, DateTimeOffset.UtcNow, RuntimeState.Stopped,
-                program.Settings ?? throw new InvalidOperationException("Thiếu cấu hình chu kỳ."),
+                program.Settings ?? throw new InvalidOperationException("Missing scan cycle settings."),
                 program.ProjectName, bundle.Revision);
             AtomicFile.Write(AssemblyPath, program.AssemblyBytes);
             AtomicFile.WriteText(ChecksumPath, Convert.ToHexString(SHA256.HashData(program.AssemblyBytes)));
@@ -96,7 +96,7 @@ public sealed class DeploymentStore
         lock (_gate) AtomicFile.WriteText(InhibitPath, reason);
     }
 
-    private const string Changed = "Dữ liệu chương trình trên đĩa đã thay đổi hoặc hỏng. Kiểm tra và nạp lại ở STOP.";
+    private const string Changed = "Program files on disk were modified or corrupted. Inspect and redeploy in STOP state.";
 
     internal void VerifyBeforeRun(DeploymentManifest expected)
     {
@@ -127,7 +127,7 @@ public sealed class DeploymentStore
             // Nếu gói hỏng, giữ khóa và bản ghi cũ để người vận hành có thể kiểm tra và nạp lại.
             var manifest = RequireManifest(Load()?.Manifest, expected);
             if (checkpoint != null && (state != RuntimeState.Stopped || !checkpoint.IsValidFor(manifest.TagRoutes)))
-                throw new InvalidDataException("Bản ghi RETAIN không khớp với chương trình ở STOP.");
+                throw new InvalidDataException("RETAIN snapshot does not match the program in STOP state.");
             bool review = checkpoint == null && state != RuntimeState.Running &&
                 (manifest.ReviewRetain || manifest.LastCleanState is RuntimeState.Running or RuntimeState.Faulted ||
                     state == RuntimeState.Faulted) && manifest.TagRoutes.Any(t => t.Retain);

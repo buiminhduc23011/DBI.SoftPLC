@@ -108,7 +108,7 @@ public sealed class RegisterDriverTests
             new("First", bit ? TagDataType.Bool : TagDataType.Int, TagDirection.Output, plc.Name, a),
             new("Second", bit ? TagDataType.Bool : TagDataType.Real, TagDirection.Output, other.Name, b)
         ];
-        Assert.Contains("chồng", Assert.Single(DeviceRules.Validate([plc, other], routes)));
+        Assert.Contains("overlaps", Assert.Single(DeviceRules.Validate([plc, other], routes)));
         other.Settings["Port"] = "1012";
         Assert.Empty(DeviceRules.Validate([plc, other], routes));
     }

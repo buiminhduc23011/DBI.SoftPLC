@@ -163,7 +163,7 @@ public class ShellViewModelTests
         Assert.Equal(RuntimeState.Faulted, runtime.LastStatus!.State);
         Assert.Equal(revision, runtime.LastStatus.Revision);
         Assert.Single(prompt.Errors);
-        Assert.Contains("thay đổi", prompt.Errors[0]);
+        Assert.Contains("changed", prompt.Errors[0]);
     }
 
     [Theory]
@@ -352,7 +352,7 @@ public class ShellViewModelTests
         await shell.SaveAllCommand.ExecuteAsync(null);
         Assert.True(watch.Rows[0].IsMissing);
         Assert.False(watch.Rows[0].CanModify);
-        Assert.Equal("Thiếu tag", watch.Rows[0].ValueText);
+        Assert.Equal("Missing tag", watch.Rows[0].ValueText);
         await shell.CloseStudioAsync();
     }
 
@@ -602,7 +602,7 @@ public class ShellViewModelTests
 
         lock (shell.Inspector.LogLock)
         {
-            Assert.Contains(shell.Inspector.Information.ToList(), e => e.Message.Contains("không tồn tại"));
+            Assert.Contains(shell.Inspector.Information.ToList(), e => e.Message.Contains("does not exist"));
         }
     }
 
@@ -623,8 +623,8 @@ public class ShellViewModelTests
         shell.ProjectTree.SelectedNode = blockNode;
 
         Assert.Equal("Main", shell.Inspector.SelectedNodeTitle);
-        Assert.Contains(shell.Inspector.Properties, p => p.Name == "Tệp" && p.Value == "Blocks/Main.cs");
-        Assert.Contains(shell.Inspector.Properties, p => p.Name == "Loại khối" && p.Value == "Main");
+        Assert.Contains(shell.Inspector.Properties, p => p.Name == "File" && p.Value == "Blocks/Main.cs");
+        Assert.Contains(shell.Inspector.Properties, p => p.Name == "Block Kind" && p.Value == "Main");
     }
 
     [Fact]
@@ -703,7 +703,7 @@ public class ShellViewModelTests
 
         Assert.True(theme.IsDark);
         Assert.True(shell.IsDarkMode);
-        Assert.Equal("Giao diện sáng", shell.ThemeToggleText);
+        Assert.Equal("Light Theme", shell.ThemeToggleText);
     }
 
     [Fact]
@@ -716,7 +716,7 @@ public class ShellViewModelTests
         shell.ResetLayoutCommand.Execute(null);
 
         Assert.Equal(1, layout.ResetCount);
-        Assert.Contains(shell.Inspector.Information, e => e.Message.Contains("mặc định"));
+        Assert.Contains(shell.Inspector.Information, e => e.Message.Contains("default layout"));
     }
 
     [Fact]
@@ -788,6 +788,6 @@ public class ShellViewModelTests
 
         Assert.Equal(RuntimeState.Running, shell.StatusBar.RuntimeState);
         Assert.NotNull(shell.ClosingWarning);
-        Assert.Contains("không dừng máy", shell.ClosingWarning, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("will not stop the PLC", shell.ClosingWarning, StringComparison.OrdinalIgnoreCase);
     }
 }

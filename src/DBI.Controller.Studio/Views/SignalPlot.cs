@@ -120,7 +120,7 @@ public sealed class SignalPlot : FrameworkElement
         dc.DrawRectangle(BrushFor("WindowBg"), null, new Rect(RenderSize));
         if (Capture is not { Samples.Count: > 0 } capture)
         {
-            string hint = Capture?.State == TraceState.Waiting ? "Đang chờ điều kiện kích hoạt" : "Chưa có mẫu tín hiệu";
+            string hint = Capture?.State == TraceState.Waiting ? "Waiting for trigger" : "No signal samples";
             var label = Label(hint, secondary);
             dc.DrawText(label, new(Math.Max(0, (ActualWidth - label.Width) / 2), (ActualHeight - label.Height) / 2));
             return;
@@ -171,7 +171,7 @@ public sealed class SignalPlot : FrameworkElement
             double extra = 0;
             if (!boolean && width > 400)
             {
-                string range = min == max ? "Hằng" : $"{min:G4} … {max:G4}";
+                string range = min == max ? "Const" : $"{min:G4} … {max:G4}";
                 var label = Label(range, secondary, true, 11.5);
                 extra = label.Width + 17;
                 dc.DrawText(label, new(Left + width - value.Width - extra, top + 7));

@@ -35,17 +35,17 @@ public sealed class ScanEngine(IMemoryImage memory, DriverManager drivers, Safet
 
     internal void StartTrace(SignalRecorder recorder)
     {
-        if (!_isRunning || safety.IsFaulted) throw new InvalidOperationException("Chưa RUN.");
-        if (_recorder is { Finished: false }) throw new InvalidOperationException("Đang ghi tín hiệu. Dừng lần ghi trước.");
+        if (!_isRunning || safety.IsFaulted) throw new InvalidOperationException("Not in RUN state.");
+        if (_recorder is { Finished: false }) throw new InvalidOperationException("Trace recording is already active. Stop the current recording first.");
         _recorder = recorder;
         if (!_isRunning || safety.IsFaulted) recorder.Stop();
     }
 
     internal TraceCapture ReadTrace(Guid traceId, bool stop)
     {
-        var recorder = _recorder ?? throw new InvalidOperationException("Chưa có bản ghi tín hiệu.");
+        var recorder = _recorder ?? throw new InvalidOperationException("No trace recording available.");
         if ((stop || traceId != Guid.Empty) && traceId != recorder.Id)
-            throw new InvalidOperationException("Đã có bản ghi tín hiệu khác.");
+            throw new InvalidOperationException("A different trace recording is active.");
         if (stop) recorder.Stop();
         return recorder.Snapshot();
     }
@@ -53,9 +53,9 @@ public sealed class ScanEngine(IMemoryImage memory, DriverManager drivers, Safet
     internal Task<WriteTagResponse> ScheduleAsync(ScanChange change, CancellationToken ct)
     {
         if (!_isRunning || safety.IsFaulted || ct.IsCancellationRequested)
-            return Task.FromResult(new WriteTagResponse(false, "Chương trình đã dừng hoặc lệnh bị hủy."));
+            return Task.FromResult(new WriteTagResponse(false, "Program has stopped or command was canceled."));
         if (Interlocked.CompareExchange(ref _pending, change, null) != null)
-            return Task.FromResult(new WriteTagResponse(false, "Đang chờ lệnh trước ở đầu chu kỳ."));
+            return Task.FromResult(new WriteTagResponse(false, "Waiting for previous command at scan start."));
         // STOP có thể đến giữa lần đọc _isRunning và lúc đăng ký.
         if (!_isRunning || safety.IsFaulted) RejectPending();
         return WaitForChangeAsync(change, ct);
@@ -70,13 +70,13 @@ public sealed class ScanEngine(IMemoryImage memory, DriverManager drivers, Safet
         catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
         {
             if (Interlocked.CompareExchange(ref _pending, null, change) == change)
-                change.Reject("Đã hủy lệnh chưa được vòng quét tiếp nhận.");
+                change.Reject("Command canceled before being picked up by the scan cycle.");
             // Nếu vòng quét đã nhận, trả đúng kết quả áp dụng.
             return await change.Completion.ConfigureAwait(false);
         }
     }
 
-    private void RejectPending() => Interlocked.Exchange(ref _pending, null)?.Reject("Runtime đã dừng trước khi áp dụng lệnh.");
+    private void RejectPending() => Interlocked.Exchange(ref _pending, null)?.Reject("Runtime stopped before applying command.");
 
     // Lẻ từ lúc đổi ảnh input đến khi đã chốt output. Monitoring bỏ qua một mẫu
     // khi có cạnh tranh, không bao giờ buộc scan đợi luồng IPC.
@@ -91,7 +91,7 @@ public sealed class ScanEngine(IMemoryImage memory, DriverManager drivers, Safet
 
     public void SetProgram(IControllerProgramContract? program)
     {
-        if (IsAlive) throw new InvalidOperationException("Luồng quét cũ vẫn chưa dừng.");
+        if (IsAlive) throw new InvalidOperationException("Previous scan thread has not stopped.");
         _program = program;
     }
 
@@ -100,10 +100,10 @@ public sealed class ScanEngine(IMemoryImage memory, DriverManager drivers, Safet
     public void Start()
     {
         if (_isRunning) return;
-        if (IsAlive || safety.IsFaulted) throw new InvalidOperationException("Chưa thể khởi động lại sau lỗi.");
-        if (_program is null) throw new InvalidOperationException("Chưa thiết lập ControllerProgram cho ScanEngine.");
+        if (IsAlive || safety.IsFaulted) throw new InvalidOperationException("Cannot restart after a fault.");
+        if (_program is null) throw new InvalidOperationException("ControllerProgram is not configured on ScanEngine.");
         if (ScanIntervalMs <= 0 || WatchdogMs <= 0 || WatchdogSensitivity <= 0)
-            throw new InvalidOperationException("Tham số chu kỳ hoặc watchdog không hợp lệ.");
+            throw new InvalidOperationException("Invalid scan interval or watchdog parameters.");
         ResetMetrics();
         _history = new CycleHistory(Guid.NewGuid());
         _stop.Reset();
@@ -135,7 +135,7 @@ public sealed class ScanEngine(IMemoryImage memory, DriverManager drivers, Safet
         RequestStop();
         if (_engineThread?.Join(TimeSpan.FromSeconds(2)) == false ||
             _supervisor?.Join(TimeSpan.FromSeconds(2)) == false)
-            throw new TimeoutException("Luồng quét hoặc watchdog chưa thoát. Không được chạy thêm luồng mới.");
+            throw new TimeoutException("Scan or watchdog thread did not exit. Refusing to start a new thread.");
     }
 
     private void Supervise()
@@ -147,7 +147,7 @@ public sealed class ScanEngine(IMemoryImage memory, DriverManager drivers, Safet
             if (deadline == 0 || Stopwatch.GetTimestamp() <= deadline) continue;
             if (deadline == Volatile.Read(ref _deadline) && _isRunning)
             {
-                Trip(new TimeoutException("Watchdog · luồng quét không bắt đầu hoặc hoàn tất trong thời hạn cho phép."));
+                Trip(new TimeoutException("Watchdog · scan thread did not start or complete within the allowed limit."));
                 return;
             }
         }
@@ -191,7 +191,7 @@ public sealed class ScanEngine(IMemoryImage memory, DriverManager drivers, Safet
                 {
                     if (!_isRunning || safety.IsFaulted)
                     {
-                        change.Reject("Runtime đã dừng trước khi áp dụng lệnh.");
+                        change.Reject("Runtime stopped before applying command.");
                         break;
                     }
                     change.Apply(memory);

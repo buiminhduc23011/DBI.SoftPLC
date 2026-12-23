@@ -12,7 +12,7 @@ public enum IssueSeverity { Error, Warning, Information }
 public record ValidationIssue(IssueSeverity Severity, string Message, string Target = "")
 {
     public override string ToString() =>
-        Severity == IssueSeverity.Error ? $"[Lỗi] {Message}" : $"[Cảnh báo] {Message}";
+        Severity == IssueSeverity.Error ? $"[Error] {Message}" : $"[Warning] {Message}";
 }
 
 /// <summary>
@@ -59,39 +59,39 @@ public static class ProjectValidator
         foreach (var tag in project.AllTags())
         {
             if (!Enum.IsDefined(tag.Direction) || !Enum.IsDefined(tag.DataType))
-                issues.Add(new ValidationIssue(IssueSeverity.Error, $"Tag '{tag.Name}' có kiểu hoặc hướng không hợp lệ.", tag.Name));
+                issues.Add(new ValidationIssue(IssueSeverity.Error, $"Tag '{tag.Name}' has an invalid data type or direction.", tag.Name));
 
             if (string.IsNullOrWhiteSpace(tag.Name) || !IsValidTagName(tag.Name))
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Error,
-                    $"Tên tag '{tag.Name}' không hợp lệ. Tên tag không được để trống hoặc chứa ký tự đặc biệt.", tag.Name));
+                    $"Tag name '{tag.Name}' is invalid. Tag names cannot be empty or contain invalid characters.", tag.Name));
             }
             else if (ReservedKeywords.Contains(tag.Name))
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Error,
-                    $"Tên tag '{tag.Name}' trùng với từ khoá C#. Vui lòng đổi tên khác.", tag.Name));
+                    $"Tag name '{tag.Name}' conflicts with a C# reserved keyword. Choose another name.", tag.Name));
             }
 
             string property = IoCodeGenerator.SanitizePropertyName(tag.Name);
             if (property is "IOContainer" or "_memoryImage" or "Item" or "GetBool" or "SetBool" or
                 "GetInt" or "SetInt" or "GetFloat" or "SetFloat")
-                issues.Add(new(IssueSeverity.Error, $"Tên '{tag.Name}' trùng thành viên SDK IO.{property}.", tag.Name));
+                issues.Add(new(IssueSeverity.Error, $"Tag name '{tag.Name}' conflicts with SDK member IO.{property}.", tag.Name));
             if (!properties.TryAdd(property, tag.Name) && properties[property] != tag.Name)
                 issues.Add(new(IssueSeverity.Error,
-                    $"Các tên tag {properties[property]}, {tag.Name} cùng sinh IO.{property}.", tag.Name));
+                    $"Tag names {properties[property]}, {tag.Name} both generate IO.{property}.", tag.Name));
 
             if (!seen.Add(tag.Name))
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Error,
-                    $"Đã có tag tên '{tag.Name}'. Tên tag không phân biệt hoa/thường.", tag.Name));
+                    $"Duplicate tag name '{tag.Name}'. Tag names are case-insensitive.", tag.Name));
             }
 
             if (tag.Direction != TagDirection.Memory && !devices.Contains(tag.Device))
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Error,
                     string.IsNullOrWhiteSpace(tag.Device)
-                        ? $"Tag '{tag.Name}' là {tag.Direction} nên phải trỏ tới một thiết bị."
-                        : $"Thiết bị '{tag.Device}' chưa được khai báo.", tag.Name));
+                        ? $"Tag '{tag.Name}' is {tag.Direction} and must be mapped to a device."
+                        : $"Device '{tag.Device}' is not defined.", tag.Name));
             }
         }
     }
@@ -104,8 +104,8 @@ public static class ProjectValidator
         {
             issues.Add(new ValidationIssue(IssueSeverity.Error,
                 mainCount == 0
-                    ? "Project phải có đúng một khối Main. Hiện chưa có khối nào."
-                    : $"Project phải có đúng một khối Main. Hiện có {mainCount}."));
+                    ? "Project must have exactly one Main block. None found."
+                    : $"Project must have exactly one Main block. Found {mainCount}."));
         }
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -113,12 +113,12 @@ public static class ProjectValidator
         foreach (var block in project.Blocks)
         {
             if (!Enum.IsDefined(block.Kind) || string.IsNullOrWhiteSpace(block.Name))
-                issues.Add(new ValidationIssue(IssueSeverity.Error, "Loại hoặc tên khối không hợp lệ.", block.Name));
+                issues.Add(new ValidationIssue(IssueSeverity.Error, "Invalid block kind or name.", block.Name));
 
             if (!seen.Add(block.Name))
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Error,
-                    $"Đã có khối tên '{block.Name}'.", block.Name));
+                    $"A block named '{block.Name}' already exists.", block.Name));
             }
         }
     }

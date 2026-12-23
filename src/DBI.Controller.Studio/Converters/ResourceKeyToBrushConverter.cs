@@ -22,5 +22,5 @@ public class ResourceKeyToBrushConverter : IValueConverter
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException("Chỉ dùng một chiều.");
+        throw new NotSupportedException("One-way binding only.");
 }

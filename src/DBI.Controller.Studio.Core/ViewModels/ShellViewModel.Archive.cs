@@ -6,24 +6,24 @@ namespace DBI.Controller.Studio.Core.ViewModels;
 public partial class ShellViewModel
 {
     [RelayCommand]
-    private Task BackupSourceAsync() => RunOperationAsync("Sao lưu mã nguồn", async () =>
+    private Task BackupSourceAsync() => RunOperationAsync("Backup Source", async () =>
     {
         if (Project is not { } project || _prompt.AskSourceArchivePath(project.Name) is not { } path) return;
         if (HasUnsavedChanges)
         {
-            if (!_prompt.Confirm("Lưu các thay đổi của dự án trước khi sao lưu?", "Sao lưu mã nguồn")) return;
+            if (!_prompt.Confirm("Save project changes before backing up?", "Backup Source")) return;
             await SaveProjectAsync();
         }
-        if (Project != project || HasUnsavedChanges) throw new IOException("Hãy lưu và kiểm tra lại dự án.");
+        if (Project != project || HasUnsavedChanges) throw new IOException("Save and verify the project first.");
         _projects.RequireUnchangedProject();
         var build = _lastBuild is { } last && last.ProjectSnapshot == ProjectService.Snapshot(project)
             && last.MatchesDisk(project) ? last : null;
-        Operation = "Đang sao lưu mã nguồn…";
+        Operation = "Backing up source…";
         await ProjectArchive.SaveAsync(project, path, build);
-        string revision = build?.Bundle == null ? "Bản nháp chưa xác nhận Build" : $"Build {Short(build.Bundle.Revision)}";
-        Report($"Đã sao lưu {Path.GetFileName(path)} · {revision}");
-        _prompt.ShowInformation($"Đã lưu {path}\n\n{revision}.\nGói có mã nguồn và cấu hình thiết bị. " +
-            "Chỉ chia sẻ với người được phép.", "Sao lưu mã nguồn");
+        string revision = build?.Bundle == null ? "Unverified draft build" : $"Build {Short(build.Bundle.Revision)}";
+        Report($"Backed up {Path.GetFileName(path)} · {revision}");
+        _prompt.ShowInformation($"Saved {path}\n\n{revision}.\nArchive contains source code and device configuration. " +
+            "Share only with authorized personnel.", "Backup Source");
     });
 
     [RelayCommand]
@@ -35,18 +35,18 @@ public partial class ShellViewModel
         string folder = Path.Combine(parent, $"{name}-Restored-{DateTime.Now:yyyyMMdd-HHmmss}");
         if (Directory.Exists(folder)) folder += "-" + Guid.NewGuid().ToString("N")[..6];
         RestoredProject? restored = null;
-        await RunOperationAsync("Khôi phục mã nguồn", async () =>
+        await RunOperationAsync("Restore Source", async () =>
         {
-            Operation = "Đang kiểm tra bản sao nguồn…";
+            Operation = "Verifying source archive…";
             restored = await ProjectArchive.RestoreAsync(source, folder);
-            Report($"Đã khôi phục tại {restored.ProjectPath}");
+            Report($"Restored to {restored.ProjectPath}");
         });
         if (restored == null) return;
-        string revision = restored.Revision is null ? "Bản nháp" : $"Build {Short(restored.Revision)}";
-        if (!_prompt.Confirm($"Đã khôi phục tại {restored.ProjectPath}\n\n{revision} · {restored.CreatedUtc.ToLocalTime():g}\n" +
-            "Chỉ mở dự án từ nguồn tin cậy. Mở và kiểm tra cấu hình trước khi nạp?", "Mở dự án đã khôi phục")) return;
+        string revision = restored.Revision is null ? "Draft" : $"Build {Short(restored.Revision)}";
+        if (!_prompt.Confirm($"Restored to {restored.ProjectPath}\n\n{revision} · {restored.CreatedUtc.ToLocalTime():g}\n" +
+            "Open projects from trusted sources only. Open and inspect configuration before deploying?", "Open Restored Project")) return;
         await OpenRecentAsync(restored.ProjectPath);
         if (Project?.ProjectFilePath == restored.ProjectPath)
-            Report($"Đã mở bản khôi phục · {revision} · Kiểm tra thiết bị và Build trước khi nạp.");
+            Report($"Opened restored project · {revision} · Review devices and Build before deploying.");
     }
 }

@@ -58,7 +58,7 @@ public partial class StatusBarViewModel : ObservableObject, IDisposable
     private double _jitterMs;
 
     [ObservableProperty]
-    private string _projectName = "Chưa mở dự án";
+    private string _projectName = "No project open";
 
     [ObservableProperty]
     private bool _isConnected;
@@ -91,9 +91,9 @@ public partial class StatusBarViewModel : ObservableObject, IDisposable
         (StateLabel, StateBrushKey) = status.State == Protocol.RuntimeState.Faulted
             ? Describe(status.State) : status.Transition switch
             {
-                "Deploying" => ("ĐANG NẠP", "WarningColor"),
-                "Starting" => ("ĐANG KHỞI ĐỘNG", "WarningColor"),
-                "Stopping" => ("ĐANG DỪNG", "WarningColor"),
+                "Deploying" => ("DEPLOYING", "WarningColor"),
+                "Starting" => ("STARTING", "WarningColor"),
+                "Stopping" => ("STOPPING", "WarningColor"),
                 "Resetting" => ("RESET", "WarningColor"),
                 _ => Describe(status.State)
             };

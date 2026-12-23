@@ -155,20 +155,20 @@
     <DockPanel Background="{StaticResource WindowBg}">
         <Border DockPanel.Dock="Top" BorderThickness="0,0,0,1" BorderBrush="#253246" Background="#131A27" Padding="24,8">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Margin="14,0,0,0" Click="ToggleKiosk" ToolTip="Toàn màn hình (F11) • Esc để thoát"
+                <Button DockPanel.Dock="Right" Margin="14,0,0,0" Click="ToggleKiosk" ToolTip="Fullscreen (F11) • Esc to exit"
                         FontFamily="Segoe MDL2 Assets" Content="&#xE740;" Padding="10" Background="Transparent"/>
                 <TextBlock DockPanel.Dock="Right" x:Name="Clock" FontFamily="Consolas" FontSize="15" VerticalAlignment="Center" Margin="18,0,0,0"/>
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                     <Ellipse x:Name="ConnectionDot" Fill="#8595AD" Width="8" Height="8" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="Connection" Text="Đang kết nối" Margin="8,0,0,0" Style="{StaticResource Small}"/>
+                    <TextBlock x:Name="Connection" Text="Connecting" Margin="8,0,0,0" Style="{StaticResource Small}"/>
                 </StackPanel>
-                <TextBlock Text="Vận hành tại máy" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold"/>
+                <TextBlock Text="Operator Panel" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold"/>
             </DockPanel>
         </Border>
         <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="#273447" Background="#131A27" Padding="24,10">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Content="Thoát Runtime" x:Name="ExitButton" Click="ShutdownRuntime" FontSize="12" Padding="11,5" Margin="9,0,0,0"/>
-                <Button DockPanel.Dock="Right" Content="Thư mục dữ liệu" x:Name="FolderButton" Click="ShowFolder" FontSize="12" Padding="11,5"/>
+                <Button DockPanel.Dock="Right" Content="Exit Runtime" x:Name="ExitButton" Click="ShutdownRuntime" FontSize="12" Padding="11,5" Margin="9,0,0,0"/>
+                <Button DockPanel.Dock="Right" Content="Data Folder" x:Name="FolderButton" Click="ShowFolder" FontSize="12" Padding="11,5"/>
                 <TextBlock x:Name="Footer" Style="{StaticResource Small}" Margin="0,0,10,0"/>
             </DockPanel>
         </Border>
@@ -179,14 +179,14 @@
             </Grid.RowDefinitions>
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button x:Name="ReconnectButton" Content="Kết nối lại" Click="Reconnect" Margin="0,0,10,0" Visibility="Collapsed"/>
+                    <Button x:Name="ReconnectButton" Content="Reconnect" Click="Reconnect" Margin="0,0,10,0" Visibility="Collapsed"/>
                     <Button x:Name="StartButton" Background="#124237" Foreground="#76EFCD" BorderBrush="#206954" Click="Run" Padding="20,11" MinWidth="96">
                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE768;" VerticalAlignment="Center"/><TextBlock Text=" RUN" FontWeight="Bold"/></StackPanel>
                     </Button>
                     <Button x:Name="StopButton" Background="#632337" Foreground="#FFE7E9" BorderBrush="#AE4255" Click="Stop" Margin="9,0" Padding="20,11" MinWidth="96">
                         <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE71A;" VerticalAlignment="Center"/><TextBlock Text=" STOP" FontWeight="Bold"/></StackPanel>
                     </Button>
-                    <Button x:Name="ResetButton" Click="Reset" Content="Reset lỗi" Padding="17,11"/>
+                    <Button x:Name="ResetButton" Click="Reset" Content="Reset Fault" Padding="17,11"/>
                 </StackPanel>
                 <StackPanel>
                     <DockPanel Margin="0,0,0,5">
@@ -203,23 +203,23 @@
             </Border>
             <UniformGrid Columns="5" Grid.Row="2" Margin="0,18,0,8">
                 <Border Style="{StaticResource Surface}" Padding="15,11" Margin="0,0,8,0">
-                    <StackPanel><TextBlock Text="Chu kỳ đặt" Style="{StaticResource Small}"/><TextBlock x:Name="Period" Style="{StaticResource Number}"/></StackPanel>
+                    <StackPanel><TextBlock Text="Target Cycle" Style="{StaticResource Small}"/><TextBlock x:Name="Period" Style="{StaticResource Number}"/></StackPanel>
                 </Border>
                 <Border Style="{StaticResource Surface}" Padding="15,11" Margin="0,0,8,0">
-                    <StackPanel><TextBlock Text="Quét gần nhất · ms" Style="{StaticResource Small}"/><TextBlock x:Name="Scan" Foreground="{StaticResource SignalBlue}" Style="{StaticResource Number}"/></StackPanel>
+                    <StackPanel><TextBlock Text="Last Scan · ms" Style="{StaticResource Small}"/><TextBlock x:Name="Scan" Foreground="{StaticResource SignalBlue}" Style="{StaticResource Number}"/></StackPanel>
                 </Border>
                 <Border Style="{StaticResource Surface}" Padding="15,11" Margin="0,0,8,0">
                     <StackPanel><TextBlock Text="Jitter · ms" Style="{StaticResource Small}"/><TextBlock x:Name="Jitter" Foreground="{StaticResource SignalTeal}" Style="{StaticResource Number}"/></StackPanel>
                 </Border>
                 <Border Style="{StaticResource Surface}" Padding="15,11" Margin="0,0,8,0">
-                    <StackPanel><TextBlock Text="Số vòng quét" Style="{StaticResource Small}"/><TextBlock x:Name="Cycles" Style="{StaticResource Number}"/></StackPanel>
+                    <StackPanel><TextBlock Text="Cycle Count" Style="{StaticResource Small}"/><TextBlock x:Name="Cycles" Style="{StaticResource Number}"/></StackPanel>
                 </Border>
                 <Border Style="{StaticResource Surface}" Padding="15,11">
-                    <StackPanel><TextBlock Text="Đang Force" Style="{StaticResource Small}"/><TextBlock x:Name="Forces" Style="{StaticResource Number}"/></StackPanel>
+                    <StackPanel><TextBlock Text="Active Forces" Style="{StaticResource Small}"/><TextBlock x:Name="Forces" Style="{StaticResource Number}"/></StackPanel>
                 </Border>
             </UniformGrid>
             <TabControl Grid.Row="3" x:Name="Pages" SelectionChanged="ChangedPage">
-                <TabItem Header="Tổng quan">
+                <TabItem Header="Overview">
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="305"/></Grid.ColumnDefinitions>
                         <Border Style="{StaticResource Surface}" Margin="0,0,14,0" Padding="16">
@@ -231,7 +231,7 @@
                                         <Rectangle Fill="{StaticResource SignalTeal}" Width="17" Height="3"/>
                                         <TextBlock Text=" Jitter" Margin="3,0,0,0" Style="{StaticResource Small}"/>
                                     </StackPanel>
-                                    <TextBlock Text="Thời gian quét (ms)" Style="{StaticResource Heading}"/>
+                                    <TextBlock Text="Scan Time (ms)" Style="{StaticResource Heading}"/>
                                 </DockPanel>
                                 <Border DockPanel.Dock="Bottom" BorderBrush="#2E3B51" BorderThickness="0,1,0,0" Padding="0,13,0,0">
                                     <WrapPanel>
@@ -248,14 +248,14 @@
                                     <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
                                     <RowDefinition Height="*"/>
                                 </Grid.RowDefinitions>
-                                <TextBlock Text="Cấu hình vận hành" Style="{StaticResource Heading}"/>
+                                <TextBlock Text="Runtime Settings" Style="{StaticResource Heading}"/>
                                 <StackPanel Grid.Row="1" Margin="0,13,0,13">
                                     <DockPanel Margin="0,4"><TextBlock Text="Watchdog" Style="{StaticResource Small}"/><TextBlock x:Name="Watchdog" HorizontalAlignment="Right"/></DockPanel>
-                                    <DockPanel Margin="0,4"><TextBlock Text="Thời hạn I/O" Style="{StaticResource Small}"/><TextBlock x:Name="IoLimit" HorizontalAlignment="Right"/></DockPanel>
-                                    <DockPanel Margin="0,4"><TextBlock Text="Tự chạy lại" Style="{StaticResource Small}"/><TextBlock x:Name="AutoRun" HorizontalAlignment="Right"/></DockPanel>
-                                    <DockPanel Margin="0,4"><TextBlock Text="Thiết bị kết nối" Style="{StaticResource Small}"/><TextBlock x:Name="Health" HorizontalAlignment="Right"/></DockPanel>
+                                    <DockPanel Margin="0,4"><TextBlock Text="I/O Timeout" Style="{StaticResource Small}"/><TextBlock x:Name="IoLimit" HorizontalAlignment="Right"/></DockPanel>
+                                    <DockPanel Margin="0,4"><TextBlock Text="Auto-Start" Style="{StaticResource Small}"/><TextBlock x:Name="AutoRun" HorizontalAlignment="Right"/></DockPanel>
+                                    <DockPanel Margin="0,4"><TextBlock Text="Connected Devices" Style="{StaticResource Small}"/><TextBlock x:Name="Health" HorizontalAlignment="Right"/></DockPanel>
                                 </StackPanel>
-                                <Border BorderBrush="#2E3B51" BorderThickness="0,1,0,0" Padding="0,12,0,10" Grid.Row="2"><TextBlock Text="Sự kiện gần đây" Style="{StaticResource Heading}"/></Border>
+                                <Border BorderBrush="#2E3B51" BorderThickness="0,1,0,0" Padding="0,12,0,10" Grid.Row="2"><TextBlock Text="Recent Events" Style="{StaticResource Heading}"/></Border>
                                 <Border Grid.Row="3" ClipToBounds="True">
                                     <ItemsControl x:Name="Recent">
                                         <ItemsControl.ItemTemplate>
@@ -272,29 +272,29 @@
                         </Border>
                     </Grid>
                 </TabItem>
-                <TabItem Header="Tín hiệu">
+                <TabItem Header="Signals">
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-                            <Button x:Name="NextButton" Click="NextPage" DockPanel.Dock="Right" Content="Sau" Padding="12,6"/>
-                            <Button x:Name="PreviousButton" Click="PreviousPage" DockPanel.Dock="Right" Content="Trước" Padding="12,6" Margin="10,0,6,0"/>
+                            <Button x:Name="NextButton" Click="NextPage" DockPanel.Dock="Right" Content="Next" Padding="12,6"/>
+                            <Button x:Name="PreviousButton" Click="PreviousPage" DockPanel.Dock="Right" Content="Prev" Padding="12,6" Margin="10,0,6,0"/>
                             <TextBlock x:Name="PageLabel" DockPanel.Dock="Right" Style="{StaticResource Small}"/>
                             <TextBox x:Name="Filter" Width="225" MaxLength="128" Padding="10,6" Background="#171F2E" Foreground="#E4ECF8"
-                                     BorderBrush="{StaticResource BorderColor}" CaretBrush="White" ToolTip="Lọc theo tên tag" TextChanged="FilterChanged"/>
-                            <TextBlock Text="Lọc theo tên tag" Margin="12,0" Style="{StaticResource Small}"/>
+                                     BorderBrush="{StaticResource BorderColor}" CaretBrush="White" ToolTip="Filter by tag name" TextChanged="FilterChanged"/>
+                            <TextBlock Text="Filter by tag name" Margin="12,0" Style="{StaticResource Small}"/>
                         </DockPanel>
                         <DataGrid x:Name="TagTable">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Tag" Binding="{Binding Name}" ElementStyle="{StaticResource Trim}" Width="2*"/>
-                                <DataGridTextColumn Header="Kiểu" Binding="{Binding Kind}" Width="80"/>
-                                <DataGridTextColumn Header="Hướng" Binding="{Binding Direction}" Width="95"/>
-                                <DataGridTextColumn Header="Thiết bị" Binding="{Binding Device}" ElementStyle="{StaticResource Trim}" Width="*"/>
-                                <DataGridTextColumn Header="Địa chỉ" Binding="{Binding Address}" ElementStyle="{StaticResource Trim}" Width="*"/>
-                                <DataGridTextColumn Header="Giá trị" Binding="{Binding Display}" FontWeight="SemiBold" Width="120"/>
+                                <DataGridTextColumn Header="Type" Binding="{Binding Kind}" Width="80"/>
+                                <DataGridTextColumn Header="Direction" Binding="{Binding Direction}" Width="95"/>
+                                <DataGridTextColumn Header="Device" Binding="{Binding Device}" ElementStyle="{StaticResource Trim}" Width="*"/>
+                                <DataGridTextColumn Header="Address" Binding="{Binding Address}" ElementStyle="{StaticResource Trim}" Width="*"/>
+                                <DataGridTextColumn Header="Value" Binding="{Binding Display}" FontWeight="SemiBold" Width="120"/>
                                 <DataGridTextColumn Header="Force" Binding="{Binding Force}" Foreground="{StaticResource Warning}" Width="70"/>
-                                <DataGridTemplateColumn Header="Mô phỏng" Width="135">
+                                <DataGridTemplateColumn Header="Simulation" Width="135">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Button Content="Đổi mức" Padding="11,4" HorizontalAlignment="Left" Click="ToggleSignal" IsEnabled="{Binding Enabled}"
+                                            <Button Content="Toggle" Padding="11,4" HorizontalAlignment="Left" Click="ToggleSignal" IsEnabled="{Binding Enabled}"
                                                     Visibility="{Binding CanSimulate, Converter={StaticResource ShowIf}}"/>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -303,25 +303,25 @@
                         </DataGrid>
                     </DockPanel>
                 </TabItem>
-                <TabItem Header="Thiết bị">
+                <TabItem Header="Devices">
                     <DataGrid x:Name="DeviceTable">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Thiết bị" Binding="{Binding DriverId}" ElementStyle="{StaticResource Trim}" Width="*"/>
-                            <DataGridTextColumn Header="Kết nối" Binding="{Binding State}" Width="147"/>
-                            <DataGridTextColumn Header="Tuổi dữ liệu (ms)" Binding="{Binding AgeMs,StringFormat={}{0:F1},TargetNullValue=—}" Width="125"/>
-                            <DataGridTextColumn Header="Số lần trao đổi" Binding="{Binding Exchanges}" Width="135"/>
-                            <DataGridTextColumn Header="Thời gian (ms)" Binding="{Binding DurationMs,StringFormat={}{0:F2},TargetNullValue=—}" Width="120"/>
-                            <DataGridTextColumn Header="Lỗi gần nhất" Binding="{Binding LastError,TargetNullValue=—}" ElementStyle="{StaticResource Trim}" Width="2*"/>
+                            <DataGridTextColumn Header="Device" Binding="{Binding DriverId}" ElementStyle="{StaticResource Trim}" Width="*"/>
+                            <DataGridTextColumn Header="Connection" Binding="{Binding State}" Width="147"/>
+                            <DataGridTextColumn Header="Data Age (ms)" Binding="{Binding AgeMs,StringFormat={}{0:F1},TargetNullValue=—}" Width="125"/>
+                            <DataGridTextColumn Header="Exchanges" Binding="{Binding Exchanges}" Width="135"/>
+                            <DataGridTextColumn Header="Duration (ms)" Binding="{Binding DurationMs,StringFormat={}{0:F2},TargetNullValue=—}" Width="120"/>
+                            <DataGridTextColumn Header="Last Error" Binding="{Binding LastError,TargetNullValue=—}" ElementStyle="{StaticResource Trim}" Width="2*"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </TabItem>
-                <TabItem Header="Nhật ký">
+                <TabItem Header="Journal">
                     <DataGrid x:Name="EventTable">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Thời điểm" Binding="{Binding Stamp}" Width="170"/>
-                            <DataGridTextColumn Header="Mức" Binding="{Binding Level}" Width="100"/>
-                            <DataGridTextColumn Header="Sự kiện" Binding="{Binding Action}" Width="150"/>
-                            <DataGridTextColumn Header="Chi tiết" Binding="{Binding Message}" ElementStyle="{StaticResource Trim}" Width="*"/>
+                            <DataGridTextColumn Header="Timestamp" Binding="{Binding Stamp}" Width="170"/>
+                            <DataGridTextColumn Header="Level" Binding="{Binding Level}" Width="100"/>
+                            <DataGridTextColumn Header="Event" Binding="{Binding Action}" Width="150"/>
+                            <DataGridTextColumn Header="Details" Binding="{Binding Message}" ElementStyle="{StaticResource Trim}" Width="*"/>
                         </DataGrid.Columns>
                     </DataGrid>
                 </TabItem>

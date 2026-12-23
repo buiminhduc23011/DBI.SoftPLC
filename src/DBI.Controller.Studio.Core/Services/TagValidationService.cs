@@ -19,28 +19,28 @@ public static class TagValidationService
         var addressErrors = new List<string>();
 
         if (string.IsNullOrWhiteSpace(tag.Name))
-            nameErrors.Add("Tên tag không được để trống.");
+            nameErrors.Add("Tag name cannot be empty.");
         else if (!ProjectValidator.IsValidTagName(tag.Name))
-            nameErrors.Add($"Tên tag '{tag.Name}' chứa ký tự không hợp lệ.");
+            nameErrors.Add($"Tag name '{tag.Name}' contains invalid characters.");
 
         if (duplicates?.Contains(tag.Name) ??
             project.AllTags().Count(t => t.Name.Equals(tag.Name, StringComparison.OrdinalIgnoreCase)) > 1)
-            nameErrors.Add($"Đã có tag tên '{tag.Name}'.");
+            nameErrors.Add($"Duplicate tag name '{tag.Name}'.");
 
         if (tag.Retain && (tag.Direction != TagDirection.Memory || !string.IsNullOrEmpty(tag.Device) || !string.IsNullOrEmpty(tag.Address)))
-            nameErrors.Add("RETAIN chỉ dùng với Memory không gán địa chỉ thiết bị.");
+            nameErrors.Add("RETAIN is only supported for Memory tags without a device address.");
         if (tag.Direction != TagDirection.Memory)
         {
             var device = project.Devices.FirstOrDefault(d => d.Name.Equals(tag.Device, StringComparison.OrdinalIgnoreCase));
             if (device == null)
             {
                 deviceErrors.Add(string.IsNullOrWhiteSpace(tag.Device)
-                    ? "Tag Input/Output phải trỏ tới một thiết bị."
-                    : $"Thiết bị '{tag.Device}' chưa được khai báo.");
+                    ? "Input/Output tags must be mapped to a device."
+                    : $"Device '{tag.Device}' is not defined.");
             }
 
             if (string.IsNullOrWhiteSpace(tag.Address))
-                addressErrors.Add("Tag Input/Output phải có địa chỉ phần cứng.");
+                addressErrors.Add("Input/Output tags require a hardware address.");
             else if (device != null && !Controller.Core.Models.DeviceRules.TryAddress(device.DriverType,
                 new(tag.Name, (Controller.Core.Models.TagDataType)tag.DataType, (Controller.Core.Models.TagDirection)tag.Direction,
                     tag.Device, tag.Address), out _, out string error))
@@ -68,7 +68,7 @@ public static class TagValidationService
             var sample = collision.First();
             issues.Add(new ValidationIssue(
                 IssueSeverity.Warning,
-                $"Có nhiều tag cùng trỏ tới ({sample.Device}, {sample.Address}). Hợp lệ nhưng đáng ngờ.",
+                $"Multiple tags point to ({sample.Device}, {sample.Address}). Valid but potentially unintended.",
                 sample.Name));
         }
 

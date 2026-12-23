@@ -35,37 +35,37 @@
                     <Image Source="/DBI.Controller.Studio;component/logo.png" Width="61" Height="61" Margin="0,0,18,0"/>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="DBI SoftPLC Studio" FontSize="32" FontWeight="SemiBold"/>
-                        <TextBlock Text="Lập trình, mô phỏng và triển khai bộ điều khiển trên Windows" Style="{StaticResource Secondary}" FontSize="14"/>
+                        <TextBlock Text="Program, simulate, and deploy PLC controllers on Windows" Style="{StaticResource Secondary}" FontSize="14"/>
                     </StackPanel>
                 </StackPanel>
             </StackPanel>
             <Border Grid.Row="1" Style="{StaticResource Panel}">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
-                        <TextBlock Text="Dự án" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16"/>
+                        <TextBlock Text="Project" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16"/>
                         <WrapPanel>
                             <Button Style="{StaticResource AccentButton}" Height="38" FontSize="14" Padding="15,6" Margin="0,0,10,0"
                                     Command="{Binding NewProjectCommand}" ToolTip="Ctrl+N">
                                 <StackPanel Orientation="Horizontal">
                                     <icons:PackIconCodicons Kind="NewFile" Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,9,0"/>
-                                    <TextBlock Text="Tạo dự án"/>
+                                    <TextBlock Text="New Project"/>
                                 </StackPanel>
                             </Button>
                             <Button Style="{StaticResource Action}" Command="{Binding OpenProjectCommand}" ToolTip="Ctrl+O">
                                 <StackPanel Orientation="Horizontal">
                                     <icons:PackIconCodicons Kind="FolderOpened" Width="17" Height="17" VerticalAlignment="Center" Margin="0,0,9,0"/>
-                                    <TextBlock Text="Mở dự án"/>
+                                    <TextBlock Text="Open Project"/>
                                 </StackPanel>
                             </Button>
-                            <Button Style="{StaticResource Action}" Command="{Binding RestoreSourceCommand}" ToolTip="Khôi phục dự án .dbisrc vào thư mục mới">
+                            <Button Style="{StaticResource Action}" Command="{Binding RestoreSourceCommand}" ToolTip="Restore a .dbisrc archive into a new folder">
                                 <StackPanel Orientation="Horizontal">
                                     <icons:PackIconCodicons Kind="History" Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,9,0"/>
-                                    <TextBlock Text="Khôi phục"/>
+                                    <TextBlock Text="Restore"/>
                                 </StackPanel>
                             </Button>
                         </WrapPanel>
                         <Border Height="1" Background="{DynamicResource BorderColor}" Margin="0,24,0,18"/>
-                        <TextBlock Text="Mở gần đây" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,10"/>
+                        <TextBlock Text="Recent" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,10"/>
                     </StackPanel>
                     <Grid MinHeight="134">
                         <StackPanel VerticalAlignment="Center" Margin="10,0">
@@ -78,7 +78,7 @@
                             </StackPanel.Style>
                             <icons:PackIconCodicons Kind="FolderOpened" Width="27" Height="27" HorizontalAlignment="Center" Foreground="{DynamicResource MutedColor}"/>
                             <TextBlock Style="{StaticResource Secondary}" TextAlignment="Center" Margin="0,12,0,5"
-                                       Text="Các dự án .dbiproj bạn đã mở sẽ xuất hiện ở đây."/>
+                                       Text="Recently opened .dbiproj projects will appear here."/>
                         </StackPanel>
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="192"
                                       Visibility="{Binding HasRecentProjects, Converter={StaticResource VisibleIf}}">
@@ -141,16 +141,16 @@
                         </Viewbox>
                     </Border>
                     <StackPanel Margin="24,19,24,21" VerticalAlignment="Center">
-                        <TextBlock Text="Băng tải mô phỏng" FontWeight="SemiBold" FontSize="19"/>
+                        <TextBlock Text="Conveyor Simulation" FontWeight="SemiBold" FontSize="19"/>
                         <TextBlock Style="{StaticResource Secondary}" Margin="0,6,0,16" LineHeight="20"
-                                   Text="Thử nút Start, cảm biến và bộ đếm với 7 tag. Mở một bản sao trong Documents để chỉnh sửa và chạy trên máy này."/>
-                        <Button HorizontalAlignment="Left" Content="Mở dự án mẫu" Command="{Binding OpenDemoCommand}" Style="{StaticResource Action}"/>
+                                   Text="Try the Start button, sensors, and counter with 7 tags. Opens a copy in Documents to edit and run locally."/>
+                        <Button HorizontalAlignment="Left" Content="Open Demo Project" Command="{Binding OpenDemoCommand}" Style="{StaticResource Action}"/>
                     </StackPanel>
                 </DockPanel>
             </Border>
             <DockPanel Grid.Row="2" Grid.ColumnSpan="3" Margin="0,20,0,0">
                 <TextBlock Text="{Binding VersionText}" DockPanel.Dock="Right" Style="{StaticResource Secondary}"/>
-                <TextBlock Style="{StaticResource Secondary}" Text="C#   /   Named Pipe cục bộ   /   Windows x64"/>
+                <TextBlock Style="{StaticResource Secondary}" Text="C#   /   Local Named Pipe   /   Windows x64"/>
             </DockPanel>
         </Grid>
     </ScrollViewer>

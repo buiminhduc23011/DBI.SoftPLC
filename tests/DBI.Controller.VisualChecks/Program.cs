@@ -114,7 +114,7 @@ internal static class Program
             var menu = Children(window).OfType<System.Windows.Controls.Menu>().Single(m => m.IsVisible);
             var firstMenu = (System.Windows.Controls.MenuItem)menu.Items[0];
             Assert(window.Icon != null && window.Title == shell.WindowTitle &&
-                firstMenu.Header?.ToString() == "_Dự án" && firstMenu.TranslatePoint(new Point(), window).X < 22,
+                firstMenu.Header?.ToString() == "_Project" && firstMenu.TranslatePoint(new Point(), window).X < 22,
                 "Windows keeps DBI icon and title, project menu starts at the left edge");
             var menuHeader = VisualTreeHelper.GetParent(menu);
             Assert(!Children(menuHeader).OfType<System.Windows.Controls.Image>().Any(i => i.IsVisible) &&
@@ -467,7 +467,7 @@ internal static class Program
             .Single(control => control.DataContext == editor && control.IsVisible);
         var area = view.TextArea;
         var document = view.Document;
-        int comment = Array.FindIndex(view.Text.Split('\n'), line => line.Contains("Viết logic điều khiển")) + 1;
+        int comment = Array.FindIndex(view.Text.Split('\n'), line => line.Contains("Write control logic here")) + 1;
         Assert(comment > 0, "Locate logic placeholder in Execute(IOContainer IO)");
         Assert(editor.CaretLine == comment && view.CaretOffset == document.GetLineByNumber(comment).EndOffset,
             "Fresh Conveyor opens inside Execute ready for Toolbox");

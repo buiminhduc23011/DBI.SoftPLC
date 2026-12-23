@@ -37,7 +37,7 @@ public sealed class SafetyCatchManager
         }
         catch (Exception io)
         {
-            _fault = fault = fault with { Message = $"{fault.Message} · Không xác nhận được trạng thái output: {io.Message}" };
+            _fault = fault = fault with { Message = $"{fault.Message} · Could not confirm output state: {io.Message}" };
         }
         if (WriteToConsole) Console.Error.WriteLine($"[FAULT] {fault.Message}");
         SafeInvoke(() => FaultOccurred?.Invoke(this, fault));

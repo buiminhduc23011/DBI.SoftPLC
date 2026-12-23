@@ -28,7 +28,7 @@ internal sealed class ScanChange(string name, object value, ChangeKind kind)
                     case bool b: image.SetBool(name, b); break;
                     case int i: image.SetInt(name, i); break;
                     case float f: image.SetFloat(name, f); break;
-                    default: throw new InvalidOperationException("Kiểu giá trị ghi không hợp lệ.");
+                    default: throw new InvalidOperationException("Invalid write value type.");
                 }
             }
             else if (image is IForceLayer layer)
@@ -36,9 +36,9 @@ internal sealed class ScanChange(string name, object value, ChangeKind kind)
                 if (kind == ChangeKind.Force) layer.SetForce(name, value);
                 else if (kind == ChangeKind.Release) layer.ClearForce(name);
                 else if (kind == ChangeKind.ReleaseAll) layer.ClearAllForces();
-                else throw new InvalidOperationException("Lệnh thay đổi không hợp lệ.");
+                else throw new InvalidOperationException("Invalid change command.");
             }
-            else throw new InvalidOperationException("Ảnh I/O không hỗ trợ Force.");
+            else throw new InvalidOperationException("I/O image does not support Force.");
             _reply.TrySetResult(Applied);
         }
         catch (Exception ex)

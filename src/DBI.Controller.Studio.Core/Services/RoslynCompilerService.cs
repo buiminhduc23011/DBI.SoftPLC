@@ -45,7 +45,7 @@ public sealed class RoslynCompilerService : IProjectCompiler
                 !controllers[0].InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Accessibility.Public))
             {
                 diagnostics.Add(new CompileDiagnostic("DBI001", CompileDiagnosticSeverity.Error,
-                    "Cần đúng một ControllerProgram cụ thể có constructor public không tham số.",
+                    "Exactly one concrete ControllerProgram class with a public parameterless constructor is required.",
                     "(project)", 1, 1));
                 return new CompileResult(false, null, null, diagnostics);
             }
@@ -53,7 +53,7 @@ public sealed class RoslynCompilerService : IProjectCompiler
                     r.SyntaxTree.FilePath.Equals(path.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase)))
             {
                 diagnostics.Add(new CompileDiagnostic("DBI002", CompileDiagnosticSeverity.Error,
-                    $"Khối Main phải chứa lớp {controllers[0].Name} triển khai ControllerProgram.",
+                    $"Main block must contain the {controllers[0].Name} class implementing ControllerProgram.",
                     path, 1, 1));
                 return new CompileResult(false, null, null, diagnostics);
             }

@@ -10,16 +10,16 @@ namespace DBI.Controller.Studio.Services;
 /// <summary>Hộp thoại thật của WPF cho <see cref="IUserPrompt"/>.</summary>
 public class UserPrompt : IUserPrompt
 {
-    private const string ProjectFilter = "Dự án DBI SoftPLC (*.dbiproj)|*.dbiproj|Tất cả tệp (*.*)|*.*";
+    private const string ProjectFilter = "DBI SoftPLC Project (*.dbiproj)|*.dbiproj|All Files (*.*)|*.*";
 
-    public string? AskPackagePath(string projectName) => SelectOutput("Xuất chương trình PLC",
+    public string? AskPackagePath(string projectName) => SelectOutput("Export PLC Program",
         $"{ControllerPackageBuilder.FileStem(projectName)}-PLC",
-        "Ứng dụng độc lập (*.zip)|*.zip|Bộ cài Windows (*.exe)|*.exe|Chương trình Runtime (*.dbiplc)|*.dbiplc");
+        "Standalone App (*.zip)|*.zip|Windows Installer (*.exe)|*.exe|Runtime Package (*.dbiplc)|*.dbiplc");
 
-    public string? AskDiagnosticsPath(string suggestedName) => SelectOutput("Xuất báo cáo chẩn đoán Runtime",
-        suggestedName, "Báo cáo chẩn đoán (*.zip)|*.zip");
+    public string? AskDiagnosticsPath(string suggestedName) => SelectOutput("Export Runtime Diagnostic ZIP",
+        suggestedName, "Diagnostic ZIP (*.zip)|*.zip");
 
-    public string? AskCsvPath(string suggestedName) => SelectOutput("Xuất tệp CSV", suggestedName,
+    public string? AskCsvPath(string suggestedName) => SelectOutput("Export CSV", suggestedName,
         "CSV UTF-8 (*.csv)|*.csv");
 
     private static string? SelectOutput(string title, string name, string filter)
@@ -31,7 +31,7 @@ public class UserPrompt : IUserPrompt
 
     public string? AskTagCsvToOpen()
     {
-        var dialog = new OpenFileDialog { Title = "Nhập bảng tag", Filter = "CSV UTF-8 (*.csv)|*.csv", CheckFileExists = true };
+        var dialog = new OpenFileDialog { Title = "Import Tag Table", Filter = "CSV UTF-8 (*.csv)|*.csv", CheckFileExists = true };
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
@@ -41,20 +41,20 @@ public class UserPrompt : IUserPrompt
     public bool ConfirmTagImport(TagImportPreview preview) =>
         new Views.TagImportWindow(preview) { Owner = Application.Current?.MainWindow }.ShowDialog() == true;
 
-    private const string ArchiveFilter = "Bản sao nguồn DBI.SoftPLC (*.dbisrc)|*.dbisrc";
+    private const string ArchiveFilter = "DBI.SoftPLC Source Archive (*.dbisrc)|*.dbisrc";
 
-    public string? AskSourceArchivePath(string suggestedName) => SelectOutput("Sao lưu mã nguồn và cấu hình",
+    public string? AskSourceArchivePath(string suggestedName) => SelectOutput("Backup Source and Configuration",
         $"{ControllerPackageBuilder.FileStem(suggestedName)}-{DateTime.Now:yyyyMMdd-HHmmss}.dbisrc", ArchiveFilter);
 
     public string? AskSourceArchiveToOpen()
     {
-        var dialog = new OpenFileDialog { Title = "Khôi phục dự án", Filter = ArchiveFilter, CheckFileExists = true };
+        var dialog = new OpenFileDialog { Title = "Restore Project", Filter = ArchiveFilter, CheckFileExists = true };
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
     public string? AskRestoreParent()
     {
-        var dialog = new OpenFolderDialog { Title = "Chọn nơi tạo thư mục dự án được khôi phục" };
+        var dialog = new OpenFolderDialog { Title = "Select Parent Folder for Restored Project" };
         return dialog.ShowDialog() == true ? dialog.FolderName : null;
     }
 
@@ -62,7 +62,7 @@ public class UserPrompt : IUserPrompt
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Mở dự án",
+            Title = "Open Project",
             Filter = ProjectFilter,
             CheckFileExists = true
         };
@@ -74,7 +74,7 @@ public class UserPrompt : IUserPrompt
     {
         var dialog = new SaveFileDialog
         {
-            Title = "Tạo dự án",
+            Title = "New Project",
             Filter = ProjectFilter,
             FileName = "MyMachine.dbiproj",
             OverwritePrompt = false
@@ -92,7 +92,7 @@ public class UserPrompt : IUserPrompt
     {
         var dialog = new SaveFileDialog
         {
-            Title = "Lưu dự án thành",
+            Title = "Save Project As",
             Filter = ProjectFilter,
             FileName = suggestedName + ".dbiproj"
         };
@@ -125,9 +125,9 @@ public class UserPrompt : IUserPrompt
     public CloseWithForcesChoice? AskCloseWithForces(int forceCount)
     {
         var result = MessageBox.Show(
-            $"{forceCount} tag vẫn đang bị force và sẽ TIẾP TỤC bị force sau khi đóng Studio.\n\n" +
-            "Xoá force trước khi đóng?",
-            "Còn tag đang bị force",
+            $"{forceCount} tag(s) are still forced and will REMAIN forced after closing Studio.\n\n" +
+            "Clear all forces before closing?",
+            "Active Forces",
             MessageBoxButton.YesNoCancel,
             MessageBoxImage.Warning);
 
@@ -211,7 +211,7 @@ internal sealed class TextPromptWindow : Window
         ok.Style = ThemeStyle("FlatButton");
         ok.Click += okHandler;
 
-        var cancel = new Button { Content = "Hủy", Width = 80, IsCancel = true };
+        var cancel = new Button { Content = "Cancel", Width = 80, IsCancel = true };
         cancel.Style = ThemeStyle("FlatButton");
 
         return new StackPanel
@@ -248,7 +248,7 @@ internal sealed class ForceSafetyWindow : Window
 
     public ForceSafetyWindow(string tagName, string dataTypeDescription, string valueText)
     {
-        Title = "⚠️ CẢNH BÁO AN TOÀN";
+        Title = "⚠️ SAFETY WARNING";
         Width = 480;
         Height = 280;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -259,7 +259,7 @@ internal sealed class ForceSafetyWindow : Window
 
         _acknowledge = new CheckBox
         {
-            Content = "Tôi xác nhận khu vực máy đã an toàn",
+            Content = "I confirm the machine area is safe",
             Margin = new Thickness(0, 12, 0, 0)
         };
         _acknowledge.Checked += (_, _) => forceButton.IsEnabled = true;
@@ -267,19 +267,19 @@ internal sealed class ForceSafetyWindow : Window
 
         forceButton.Click += (_, _) => DialogResult = true;
 
-        var cancel = new Button { Content = "Huỷ", Width = 80, IsCancel = true, Style = TextPromptWindow.ThemeStyle("FlatButton") };
+        var cancel = new Button { Content = "Cancel", Width = 80, IsCancel = true, Style = TextPromptWindow.ThemeStyle("FlatButton") };
 
         var warning = new TextBlock
         {
-            Text = $"Force \"{tagName}\" = {valueText} ({dataTypeDescription}) sẽ ghi đè logic chương trình " +
-                   "và điều khiển TRỰC TIẾP thiết bị vật lý.\n\nĐảm bảo khu vực máy an toàn trước khi tiếp tục.",
+            Text = $"Forcing \"{tagName}\" = {valueText} ({dataTypeDescription}) will override program logic " +
+                   "and DIRECTLY drive physical outputs.\n\nEnsure the machine area is safe before continuing.",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 4, 0, 8)
         };
 
         var header = new TextBlock
         {
-            Text = "⚠️ CẢNH BÁO AN TOÀN",
+            Text = "⚠️ SAFETY WARNING",
             FontWeight = FontWeights.Bold,
             FontSize = 15,
             Foreground = System.Windows.Application.Current?.TryFindResource("DangerColor")
@@ -302,7 +302,7 @@ internal sealed class BlockPromptWindow : Window
 
     public BlockPromptWindow(bool canCreateMain)
     {
-        Title = "Thêm khối chương trình";
+        Title = "Add Program Block";
         Width = 460;
         Height = 360;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -313,34 +313,34 @@ internal sealed class BlockPromptWindow : Window
         {
             [BlockKind.Main] = new RadioButton
             {
-                Content = "Main · Điểm bắt đầu vòng quét",
+                Content = "Main · Scan cycle entry point",
                 IsEnabled = canCreateMain,
                 Margin = new Thickness(0, 2, 0, 2)
             },
             [BlockKind.FunctionBlock] = new RadioButton
             {
-                Content = "Function Block · Khối có trạng thái",
+                Content = "Function Block · Stateful block",
                 IsChecked = true,
                 Margin = new Thickness(0, 2, 0, 2)
             },
             [BlockKind.Function] = new RadioButton
             {
-                Content = "Function · Hàm không lưu trạng thái",
+                Content = "Function · Stateless function",
                 Margin = new Thickness(0, 2, 0, 2)
             },
             [BlockKind.DataBlock] = new RadioButton
             {
-                Content = "Data Block · Khối dữ liệu",
+                Content = "Data Block · Data storage block",
                 Margin = new Thickness(0, 2, 0, 2)
             }
         };
 
         var panel = new StackPanel { Margin = new Thickness(16) };
-        panel.Children.Add(new TextBlock { Text = "Tên khối" });
+        panel.Children.Add(new TextBlock { Text = "Block Name" });
         panel.Children.Add(_nameBox);
-        panel.Children.Add(new TextBlock { Text = "Loại khối" });
+        panel.Children.Add(new TextBlock { Text = "Block Type" });
         foreach (var choice in _choices.Values) panel.Children.Add(choice);
-        panel.Children.Add(new TextBlock { Text = "Ghi chú" });
+        panel.Children.Add(new TextBlock { Text = "Comment" });
         panel.Children.Add(_commentBox);
         panel.Children.Add(TextPromptWindow.CreateButtons(OnOk));
 

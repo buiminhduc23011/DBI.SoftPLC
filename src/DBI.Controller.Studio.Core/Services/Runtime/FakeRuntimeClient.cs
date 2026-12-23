@@ -120,12 +120,12 @@ public sealed class FakeRuntimeClient : IRuntimeClient
     public Task ShutdownAsync(CancellationToken ct = default, CommandTarget? target = null) => DisconnectAsync();
     public Task RollbackAsync(CancellationToken ct = default, CommandTarget? target = null) => StopAsync(ct);
     public Task<RuntimeDiagnostics> GetDiagnosticsAsync(CommandTarget target, CancellationToken ct = default) =>
-        Task.FromException<RuntimeDiagnostics>(new NotSupportedException("Cần kết nối Runtime để tạo báo cáo."));
+        Task.FromException<RuntimeDiagnostics>(new NotSupportedException("Connect to Runtime to generate a diagnostic report."));
 
     public Task<DeploymentInfo> GetDeploymentInfoAsync(CommandTarget target, CancellationToken ct = default)
     {
         if (!target.Matches(LastStatus) || _bundle == null)
-            throw new InvalidOperationException("Phiên Runtime không khớp.");
+            throw new InvalidOperationException("Runtime session mismatch.");
         var program = _bundle.Program;
         return Task.FromResult(DeploymentInfo.Create(target,
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(program.AssemblyBytes)),
@@ -133,10 +133,10 @@ public sealed class FakeRuntimeClient : IRuntimeClient
     }
 
     public Task<TraceCapture> StartTraceAsync(TraceSettings settings, CancellationToken ct = default) =>
-        Task.FromException<TraceCapture>(new NotSupportedException("Cần Runtime để ghi tín hiệu."));
+        Task.FromException<TraceCapture>(new NotSupportedException("Runtime is required to record signals."));
 
     public Task<TraceCapture> ReadTraceAsync(Guid traceId, bool stop = false, CancellationToken ct = default) =>
-        Task.FromException<TraceCapture>(new NotSupportedException("Cần Runtime để đọc bản ghi."));
+        Task.FromException<TraceCapture>(new NotSupportedException("Runtime is required to read trace recordings."));
 
     public Task<CycleBatch> GetCyclesAsync(CycleRequest request, CancellationToken ct = default) =>
         Task.FromResult(new CycleBatch(Guid.Empty, []));
@@ -207,7 +207,7 @@ public sealed class FakeRuntimeClient : IRuntimeClient
     {
         if (_forces.Count != expected.Count || expected.Any(f => !_forces.TryGetValue(f.TagName, out var value) ||
             ProtocolJson.Serialize(value) != f.ValueJson))
-            throw new InvalidOperationException("Danh sách Force đã thay đổi.");
+            throw new InvalidOperationException("Force list has changed.");
         _forces.Clear();
         return Task.CompletedTask;
     }
@@ -268,7 +268,7 @@ public sealed class FakeRuntimeClient : IRuntimeClient
     }
 
     /// <summary>Giả lập Runtime biến mất (mất điện, bị kill).</summary>
-    public void SimulateConnectionLost(string reason = "Runtime không phản hồi.")
+    public void SimulateConnectionLost(string reason = "Runtime is not responding.")
     {
         SetState(RuntimeClientState.Disconnected);
         Raise(ConnectionLost, reason);

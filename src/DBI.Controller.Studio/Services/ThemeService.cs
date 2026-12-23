@@ -27,7 +27,7 @@ public class ThemeService : IThemeSwitcher
     {
         _target = target
             ?? Application.Current?.Resources.MergedDictionaries
-            ?? throw new InvalidOperationException("Chưa có Application để gắn theme.");
+            ?? throw new InvalidOperationException("Application is not initialized to attach theme.");
 
         // App.xaml đã nạp sẵn Light.xaml cho design-time. Nhận nó làm theme hiện tại thay vì cắm
         // thêm cái thứ hai — hai bảng màu cùng lúc thì cái nào thắng phụ thuộc thứ tự, rất khó lần.

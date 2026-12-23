@@ -32,7 +32,7 @@ public sealed class SiemensDriverAdapter(PlcConfig config) : HardwareDriver<Siem
 
     protected override void Read(SiemensS7Client client, IMemoryImage memory, TagRoute tag, DeviceAddress address)
     {
-        var value = client.ReadValue(Map(tag, address)) ?? throw new IOException("S7 trả về giá trị rỗng.");
+        var value = client.ReadValue(Map(tag, address)) ?? throw new IOException("S7 returned a null value.");
         switch (tag.DataType)
         {
             case TagDataType.Bool: memory.SetRawInput(tag.TagName, (bool)value); break;

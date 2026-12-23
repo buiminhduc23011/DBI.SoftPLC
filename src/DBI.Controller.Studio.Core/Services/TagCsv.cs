@@ -31,7 +31,7 @@ public sealed record TagCsvRow(string Name, TagDataType DataType, TagDirection D
 
 public sealed record TagCsvChange(int Line, TagCsvRow? Before, TagCsvRow After)
 {
-    public string Action => Before is null ? "Thêm" : Before.Mapping == After.Mapping ? "Ghi chú" : "Cập nhật";
+    public string Action => Before is null ? "Add" : Before.Mapping == After.Mapping ? "Comment" : "Update";
     public bool AffectsOutput => After.Direction == TagDirection.Output || Before?.Direction == TagDirection.Output;
     public string Previous => Before?.Mapping ?? "—";
 }
@@ -43,13 +43,13 @@ public sealed record TagImportPreview(string TableName, IReadOnlyList<TagCsvChan
         get
         {
             int added = Changes.Count(c => c.Before is null);
-            return $"{added:N0} thêm mới · {Changes.Count - added:N0} cập nhật · {Unchanged:N0} giữ nguyên";
+            return $"{added:N0} added · {Changes.Count - added:N0} updated · {Unchanged:N0} unchanged";
         }
     }
 
     public string Impact =>
-        $"{Changes.Count(c => c.AffectsOutput):N0} thay đổi liên quan Output · " +
-        $"{Changes.Count(c => c.After.Retain != (c.Before?.Retain ?? false)):N0} thay đổi RETAIN";
+        $"{Changes.Count(c => c.AffectsOutput):N0} Output change(s) · " +
+        $"{Changes.Count(c => c.After.Retain != (c.Before?.Retain ?? false)):N0} RETAIN change(s)";
 }
 
 /// <summary>Trao đổi bảng tag với bảng tính. Chỉ thêm và cập nhật theo tên trong bảng đã chọn.</summary>
@@ -92,13 +92,13 @@ public static class TagCsv
         var bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);
         try { return Utf8.GetString(bytes); }
-        catch (DecoderFallbackException ex) { throw new InvalidDataException("Hãy lưu CSV theo mã UTF-8.", ex); }
+        catch (DecoderFallbackException ex) { throw new InvalidDataException("Save the CSV file using UTF-8 encoding.", ex); }
     }
 
     private static void RequireCsv(string path)
     {
         if (!Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Cần chọn tệp có phần mở rộng .csv.");
+            throw new InvalidDataException("Select a file with the .csv extension.");
     }
 
     public static TagImportPreview Preview(DbiProject project, TagTable table, string text) =>
@@ -108,11 +108,11 @@ public static class TagCsv
     {
         // Bản sao dùng cho phép kiểm tra toàn dự án. Không chạm dữ liệu của editor.
         var project = ProjectService.FromSnapshot(snapshot);
-        if (index < 0 || index >= project.TagTables.Count) throw new InvalidOperationException("Bảng tag đã đóng.");
+        if (index < 0 || index >= project.TagTables.Count) throw new InvalidOperationException("Tag table is closed.");
         var table = project.TagTables[index];
         var all = new Dictionary<string, Tag>(StringComparer.OrdinalIgnoreCase);
         foreach (var tag in project.AllTags())
-            if (!all.TryAdd(tag.Name, tag)) throw new InvalidDataException($"Dự án có tag trùng tên '{tag.Name}'.");
+            if (!all.TryAdd(tag.Name, tag)) throw new InvalidDataException($"Project contains duplicate tag '{tag.Name}'.");
         var current = table.Tags.ToHashSet();
         var lines = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var changes = new List<TagCsvChange>();
@@ -120,12 +120,12 @@ public static class TagCsv
         {
             var row = Parse(line, values);
             if (!lines.TryAdd(row.Name, line))
-                throw Invalid(line, $"Trùng tag '{row.Name}' với dòng {lines[row.Name]}.");
+                throw Invalid(line, $"Duplicate tag '{row.Name}' (already on line {lines[row.Name]}).");
             TagCsvRow? before = null;
             if (all.TryGetValue(row.Name, out var prior))
             {
-                if (!current.Contains(prior)) throw Invalid(line, $"Tag '{row.Name}' đã có trong bảng khác.");
-                if (prior.Name != row.Name) throw Invalid(line, $"Cần viết tên đúng như trong bảng · {prior.Name}.");
+                if (!current.Contains(prior)) throw Invalid(line, $"Tag '{row.Name}' already exists in another table.");
+                if (prior.Name != row.Name) throw Invalid(line, $"Name casing must match existing tag · {prior.Name}.");
                 before = TagCsvRow.From(prior);
                 if (before == row) continue;
                 row.CopyTo(prior);
@@ -139,7 +139,7 @@ public static class TagCsv
             }
             changes.Add(new(line, before, row));
         }
-        if (lines.Count == 0) throw new InvalidDataException("CSV chưa có dữ liệu tag.");
+        if (lines.Count == 0) throw new InvalidDataException("CSV contains no tag rows.");
         var issues = new List<ValidationIssue>();
         ProjectValidator.ValidateTags(project, issues);
         ProjectBuildService.ValidateIo(project, new(), issues);
@@ -147,9 +147,9 @@ public static class TagCsv
         if (errors.Count != 0)
         {
             string Format(ValidationIssue issue) =>
-                lines.TryGetValue(issue.Target, out int n) ? $"Dòng {n} · {issue.Message}" : issue.Message;
+                lines.TryGetValue(issue.Target, out int n) ? $"Line {n} · {issue.Message}" : issue.Message;
             throw new InvalidDataException(string.Join("\n", errors.Take(6).Select(Format)) +
-                (errors.Count > 6 ? $"\nCòn {errors.Count - 6:N0} lỗi khác." : ""));
+                (errors.Count > 6 ? $"\n{errors.Count - 6:N0} more error(s)." : ""));
         }
         _ = ProjectService.Snapshot(project); // Từ chối trước khi sửa nếu không lưu được dự án sau nhập.
         return new(table.Name, changes.AsReadOnly(), lines.Count - changes.Count);
@@ -158,28 +158,28 @@ public static class TagCsv
     private static TagCsvRow Parse(int line, string[] fields)
     {
         string name = Unescape(fields[0]);
-        if (!ProjectValidator.IsValidTagName(name)) throw Invalid(line, "Tên tag không hợp lệ.");
+        if (!ProjectValidator.IsValidTagName(name)) throw Invalid(line, "Invalid tag name.");
         TagDataType dataType = fields[1].Trim().ToUpperInvariant() switch
         {
             "BOOL" => TagDataType.Bool, "INT" => TagDataType.Int, "REAL" => TagDataType.Real,
-            _ => throw Invalid(line, "DataType cần là Bool, Int hoặc Real.")
+            _ => throw Invalid(line, "DataType must be Bool, Int, or Real.")
         };
         TagDirection direction = fields[2].Trim().ToUpperInvariant() switch
         {
             "INPUT" => TagDirection.Input, "OUTPUT" => TagDirection.Output, "MEMORY" => TagDirection.Memory,
-            _ => throw Invalid(line, "Direction cần là Input, Output hoặc Memory.")
+            _ => throw Invalid(line, "Direction must be Input, Output, or Memory.")
         };
         string device = Unescape(fields[3]), address = Unescape(fields[4]);
         bool retain = fields[5].Trim().ToUpperInvariant() switch
         {
             "TRUE" or "1" => true, "FALSE" or "0" => false,
-            _ => throw Invalid(line, "Retain cần là TRUE, FALSE, 1 hoặc 0.")
+            _ => throw Invalid(line, "Retain must be TRUE, FALSE, 1, or 0.")
         };
         if (direction == TagDirection.Memory && (device.Length != 0 || address.Length != 0))
-            throw Invalid(line, "Để trống Device và Address cho Memory.");
-        if (direction != TagDirection.Memory && retain) throw Invalid(line, "RETAIN chỉ dùng cho Memory.");
+            throw Invalid(line, "Leave Device and Address empty for Memory tags.");
+        if (direction != TagDirection.Memory && retain) throw Invalid(line, "RETAIN is only supported for Memory tags.");
         if (address.Length > 128 || address.Any(char.IsControl) || device.Length > 128 || device.Any(char.IsControl))
-            throw Invalid(line, "Device hoặc Address không hợp lệ.");
+            throw Invalid(line, "Invalid Device or Address.");
         return new(name, dataType, direction, device, address, retain, Unescape(fields[6]));
     }
 
@@ -191,17 +191,17 @@ public static class TagCsv
     private static string Unescape(string value) =>
         value.StartsWith('\'') && NeedsEscape(value[1..]) ? value[1..] : value;
 
-    private static InvalidDataException TooLarge() => new("Tệp CSV vượt quá 16 MiB.");
-    private static InvalidDataException TooMany() => new($"Mỗi Runtime hỗ trợ tối đa {DeviceRules.MaxTags:N0} tag.");
-    private static InvalidDataException Invalid(int line, string reason) => new($"Dòng {line} · {reason}");
+    private static InvalidDataException TooLarge() => new("CSV file exceeds 16 MiB.");
+    private static InvalidDataException TooMany() => new($"Each Runtime supports at most {DeviceRules.MaxTags:N0} tags.");
+    private static InvalidDataException Invalid(int line, string reason) => new($"Line {line} · {reason}");
 
     // Bảy cột cố định, giữ nguyên CR/LF và dấu phân cách trong trường được trích dẫn.
     private static IEnumerable<(int Line, string[] Values)> Records(string text)
     {
         if (text.Length > MaxBytes || Utf8.GetByteCount(text) > MaxBytes) throw TooLarge();
-        if (text.Contains('\0')) throw new InvalidDataException("CSV chứa ký tự NUL. Hãy lưu lại dưới dạng UTF-8.");
+        if (text.Contains('\0')) throw new InvalidDataException("CSV contains NUL characters. Please save as UTF-8.");
         int pos = text.StartsWith('\uFEFF') ? 1 : 0;
-        if (pos >= text.Length || text[pos] is '\r' or '\n') throw Invalid(1, $"Cần tiêu đề {Header}.");
+        if (pos >= text.Length || text[pos] is '\r' or '\n') throw Invalid(1, $"Expected header {Header}.");
         int line = 1;
         int end = text.IndexOfAny(['\r', '\n'], pos);
         if (end < 0) end = text.Length;
@@ -215,14 +215,14 @@ public static class TagCsv
             int n = 0;
             while (true)
             {
-                if (n == columns.Length) throw Invalid(start, "Thừa cột. Cần đúng 7 cột.");
+                if (n == columns.Length) throw Invalid(start, "Too many columns. Expected exactly 7 columns.");
                 field.Clear();
                 if (pos < text.Length && text[pos] == '"')
                 {
                     pos++;
                     while (true)
                     {
-                        if (pos >= text.Length) throw Invalid(start, "Thiếu dấu nháy kép cuối ô.");
+                        if (pos >= text.Length) throw Invalid(start, "Unterminated quoted field.");
                         if (text[pos] is '\r' or '\n')
                         {
                             int from = pos;
@@ -236,13 +236,13 @@ public static class TagCsv
                         field.Append('"');
                     }
                     if (pos < text.Length && text[pos] != separator && text[pos] is not ('\r' or '\n'))
-                        throw Invalid(line, "Có ký tự sau dấu nháy kép.");
+                        throw Invalid(line, "Unexpected character after closing quote.");
                 }
                 else
                 {
                     while (pos < text.Length && text[pos] != separator && text[pos] is not ('\r' or '\n'))
                     {
-                        if (text[pos] == '"') throw Invalid(line, "Sai vị trí dấu nháy kép.");
+                        if (text[pos] == '"') throw Invalid(line, "Unexpected quote inside unquoted field.");
                         field.Append(text[pos++]);
                     }
                 }
@@ -254,11 +254,11 @@ public static class TagCsv
             if (start == 1)
             {
                 if (n != 7 || !columns.SequenceEqual(Header.Split(','), StringComparer.OrdinalIgnoreCase))
-                    throw Invalid(start, $"Cần tiêu đề {Header}.");
+                    throw Invalid(start, $"Expected header {Header}.");
             }
             else
             {
-                if (n != 7) throw Invalid(start, "Thiếu cột. Cần đúng 7 cột.");
+                if (n != 7) throw Invalid(start, "Too few columns. Expected exactly 7 columns.");
                 yield return (start, columns);
             }
         }

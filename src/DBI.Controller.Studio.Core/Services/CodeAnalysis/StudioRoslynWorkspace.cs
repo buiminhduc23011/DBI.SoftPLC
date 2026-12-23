@@ -160,7 +160,7 @@ public sealed class StudioRoslynWorkspace
             if (_project is null) return;
 
             var document = workspace.CurrentSolution.GetDocument(editorDocumentId)
-                ?? throw new InvalidOperationException("Editor document không còn thuộc Roslyn project.");
+                ?? throw new InvalidOperationException("Editor document is no longer part of the Roslyn project.");
             var project = document.Project;
             var solution = workspace.CurrentSolution;
             string editorPath = Normalize(document.FilePath ?? string.Empty);

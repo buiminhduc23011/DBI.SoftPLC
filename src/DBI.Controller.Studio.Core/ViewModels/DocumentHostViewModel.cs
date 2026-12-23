@@ -53,8 +53,8 @@ public partial class DocumentHostViewModel : ObservableObject
         if (!exists)
         {
             Notice?.Invoke(this, (
-                $"Khối '{block.Name}' khai báo tệp '{block.FileName}' nhưng tệp không tồn tại. " +
-                "Tab mở ra rỗng — lưu lại sẽ tạo tệp mới.",
+                $"Block '{block.Name}' references '{block.FileName}', which does not exist. " +
+                "Opened as an empty tab — saving will create a new file.",
                 IssueSeverity.Warning));
         }
 
@@ -154,7 +154,7 @@ public partial class DocumentHostViewModel : ObservableObject
 
     public bool ConfirmClose(DocumentViewModelBase document) =>
         document.CanClose && (!document.IsDirty || _prompt.Confirm(
-            $"'{document.Title}' có thay đổi chưa lưu. Đóng và bỏ thay đổi?", "Đóng tab"));
+            $"'{document.Title}' has unsaved changes. Close and discard changes?", "Close Tab"));
 
     public void RemoveClosed(DocumentViewModelBase document)
     {
@@ -182,7 +182,7 @@ public partial class DocumentHostViewModel : ObservableObject
         foreach (var code in editors) code.RequireUnchanged();
         foreach (var code in editors.Where(c => c.IsDirty)) await code.SaveAsync();
         if (Documents.OfType<CodeEditorViewModel>().Any(c => c.IsDirty))
-            throw new InvalidOperationException("Mã nguồn đã thay đổi trong khi lưu. Hãy lưu lại.");
+            throw new InvalidOperationException("Source code changed while saving. Please save again.");
     }
 
     public DocumentViewModelBase? Find(string contentId) =>

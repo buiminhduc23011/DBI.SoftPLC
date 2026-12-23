@@ -19,5 +19,5 @@ public class MappedToBrushConverter : IValueConverter
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException("Chỉ dùng một chiều.");
+        throw new NotSupportedException("One-way binding only.");
 }

@@ -44,7 +44,7 @@ public sealed class OmronPlcDriverAdapter(
     public bool TryParseAddress(TagRoute route, out string area, out int address)
     {
         bool ok = DeviceRules.TryAddress(DriverTypeId, route, out var parsed, out var error);
-        LastError = ok ? null : error + " Ví dụ CIO100, WR5.2 hoặc DM100.";
+        LastError = ok ? null : error + " Examples: CIO100, WR5.2, or DM100.";
         area = ok ? (parsed.Area == "HR_BIT" ? "HR" : parsed.Area) : "";
         address = parsed.Offset;
         return ok;

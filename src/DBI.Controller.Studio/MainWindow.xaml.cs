@@ -149,12 +149,12 @@ public partial class MainWindow : Window
         {
             if (_shell.IsBusy)
             {
-                MessageBox.Show(this, "Hãy đợi thao tác hiện tại hoàn tất.", "DBI SoftPLC");
+                MessageBox.Show(this, "Please wait for the current operation to complete.", "DBI SoftPLC");
                 return;
             }
             if (_shell.HasUnsavedChanges)
             {
-                var result = MessageBox.Show(this, "Lưu các thay đổi trước khi thoát?", "Đóng Studio",
+                var result = MessageBox.Show(this, "Save changes before closing?", "Close Studio",
                     MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
                 if (result == MessageBoxResult.Cancel) return;
                 if (result == MessageBoxResult.Yes)
@@ -163,8 +163,8 @@ public partial class MainWindow : Window
                     if (_shell.HasUnsavedChanges) return;
                 }
             }
-            if (_shell.ClosingWarning is { } warning && MessageBox.Show(this, warning + "\n\nVẫn đóng Studio?",
-                "Runtime đang chạy", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+            if (_shell.ClosingWarning is { } warning && MessageBox.Show(this, warning + "\n\nClose Studio anyway?",
+                "Runtime Running", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
                 != MessageBoxResult.Yes) return;
             if (!await _shell.ConfirmCloseWithForcesAsync()) return;
             IsEnabled = false;
@@ -175,7 +175,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             IsEnabled = true;
-            MessageBox.Show(this, ex.Message, "Đóng Studio", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, ex.Message, "Close Studio", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally { _confirmingClose = false; }
     }

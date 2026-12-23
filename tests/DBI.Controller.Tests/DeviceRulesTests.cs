@@ -43,7 +43,7 @@ public class DeviceRulesTests
         DeviceSpec[] devices = [new("A", driver, new() { ["ip"] = "127.0.0.1" }),
             new("B", secondDriver, new() { ["IP"] = "127.0.0.1" })];
         TagRoute[] routes = [new("One", a, TagDirection.Output, "A", first), new("Two", b, TagDirection.Output, "B", second)];
-        Assert.Contains("chồng", Assert.Single(DeviceRules.Validate(devices, routes)));
+        Assert.Contains("overlaps", Assert.Single(DeviceRules.Validate(devices, routes)));
         devices[1].Settings["IP"] = "127.0.0.2";
         Assert.Empty(DeviceRules.Validate(devices, routes));
     }
@@ -86,7 +86,7 @@ public class DeviceRulesTests
         var tags = Enumerable.Range(0, DeviceRules.MaxTags + 1)
             .Select(i => new TagRoute($"T{i}", TagDataType.Int, TagDirection.Memory, "", ""));
         Assert.Empty(DeviceRules.Validate(devices.Take(DeviceRules.MaxDevices), tags.Take(DeviceRules.MaxTags)));
-        Assert.Contains("thiết bị", Assert.Single(DeviceRules.Validate(devices, [])));
+        Assert.Contains("devices", Assert.Single(DeviceRules.Validate(devices, [])));
         Assert.Contains("tag", Assert.Single(DeviceRules.Validate([], tags)));
     }
 

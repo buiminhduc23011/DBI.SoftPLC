@@ -32,11 +32,11 @@ public sealed partial class ControllerDashboardViewModel : DocumentViewModelBase
     private bool _fetchingTrace;
     private int _traceSession;
     [ObservableProperty] private bool _tracePaused;
-    public string PauseLabel => TracePaused ? "Tiếp tục" : "Giữ đồ thị";
+    public string PauseLabel => TracePaused ? "Resume" : "Pause Trace";
     public string TraceSummary => Samples.Count switch
     {
-        0 => "Chờ dữ liệu",
-        _ => $"{Samples.Count:N0} chu kỳ  ·  P95 {Percentile(0.95):F3} ms"
+        0 => "Waiting for data",
+        _ => $"{Samples.Count:N0} cycles  ·  P95 {Percentile(0.95):F3} ms"
     };
     private double Percentile(double p)
     {
@@ -84,7 +84,7 @@ public sealed partial class ControllerDashboardViewModel : DocumentViewModelBase
     private int _lastForceCount;
 
     public ControllerDashboardViewModel(ShellViewModel shell, DbiProject project, IUserPrompt prompt)
-        : base(Id, "Tổng quan PLC")
+        : base(Id, "PLC Overview")
     {
         Shell = shell;
         _project = project;
@@ -111,19 +111,19 @@ public sealed partial class ControllerDashboardViewModel : DocumentViewModelBase
     public ShellViewModel Shell { get; }
     private IRuntimeClient Client => Shell.Runtime;
     public string ProjectName => _project.Name;
-    public string Inventory => $"{_project.Blocks.Count} khối    ·    {_project.AllTags().Count()} tag    ·    {_project.Devices.Count} thiết bị";
+    public string Inventory => $"{_project.Blocks.Count} block(s)    ·    {_project.AllTags().Count()} tag(s)    ·    {_project.Devices.Count} device(s)";
     public string RuntimeName => Shell.Online?.ProjectName ?? "—";
     public string RuntimeBuild => ShellViewModel.Short(Shell.Online?.Revision);
     public string RuntimeTarget => Shell.ConnectedPipe ?? _project.Runtime.PipeName;
     public string TargetPeriod => $"{Shell.Online?.Settings?.ScanIntervalMs ?? _project.Runtime.ScanIntervalMs} ms";
     public string RetainHint => _project.AllTags().Any(t => t.Retain)
-        ? $"RETAIN · {_project.AllTags().Count(t => t.Retain)} tag lưu khi STOP. Sau gián đoạn, cần RUN thủ công dù đã bật tự chạy."
-        : "Chọn RETAIN trong bảng tag để giữ biến Memory khi STOP hoàn tất.";
+        ? $"RETAIN · {_project.AllTags().Count(t => t.Retain)} tag(s) saved on STOP. After an interruption, start RUN manually even if AutoStart is enabled."
+        : "Enable RETAIN in the PLC Tag Table to persist Memory tags when STOP completes.";
     public string? Alert => Shell.Online switch
     {
         { FaultMessage: { } fault } => "FAULT  ·  " + fault,
-        { StorageError: { } error } => "Lưu trữ  ·  " + error,
-        { Maintenance: true } => "Đang khóa bảo trì bằng .norun",
+        { StorageError: { } error } => "Storage  ·  " + error,
+        { Maintenance: true } => "Maintenance lock active via .norun",
         { Retain.Warning: { } message } => message,
         _ => null
     };
@@ -140,8 +140,8 @@ public sealed partial class ControllerDashboardViewModel : DocumentViewModelBase
     [ObservableProperty] private string _signalFilter = "";
     [ObservableProperty] private IReadOnlyList<SimulationSignal> _signalsView = [];
     public string SignalCount => _filtered.Length == 0
-        ? (_signals.Count == 0 ? "Chưa cấu hình Simulation" : "Không có kết quả")
-        : $"{1 + _page * PageSize:N0}–{_page * PageSize + SignalsView.Count:N0} / {_filtered.Length:N0} tag";
+        ? (_signals.Count == 0 ? "No Simulation device configured" : "No matching signals")
+        : $"{1 + _page * PageSize:N0}–{_page * PageSize + SignalsView.Count:N0} / {_filtered.Length:N0} tags";
 
     partial void OnSignalFilterChanged(string value) => FilterSignals(0);
     private bool HasNextPage() => (_page + 1) * PageSize < _filtered.Length;
@@ -183,11 +183,11 @@ public sealed partial class ControllerDashboardViewModel : DocumentViewModelBase
     [ObservableProperty] private bool _autoStart;
     public string? SettingsError => Settings(out _);
     public string WatchdogHint => Settings(out var s) == null && s != null
-        ? $"FAULT khi một lượt quét vượt {s.WatchdogMs * s.WatchdogSensitivity} ms hoặc chưa bắt đầu lượt mới trong {Math.Max(s.WatchdogMs * s.WatchdogSensitivity, 2 * s.ScanIntervalMs)} ms."
+        ? $"FAULT if a scan cycle exceeds {s.WatchdogMs * s.WatchdogSensitivity} ms or no new cycle starts within {Math.Max(s.WatchdogMs * s.WatchdogSensitivity, 2 * s.ScanIntervalMs)} ms."
         : "";
     public string SettingsHint => SettingsError ?? (IsDirty
-        ? "Chưa lưu. Thay đổi có hiệu lực sau khi nạp lại."
-        : "Cấu hình được lưu trong tệp dự án. Nạp lại để áp dụng.");
+        ? "Unsaved changes. Redeploy to apply."
+        : "Settings are stored in the project file. Redeploy to apply.");
 
     partial void OnPipeNameChanged(string value) => Changed();
     partial void OnScanMsChanged(string value) => Changed();
@@ -210,10 +210,10 @@ public sealed partial class ControllerDashboardViewModel : DocumentViewModelBase
         next = null;
         if (!int.TryParse(ScanMs, out int scan) || !int.TryParse(WatchdogMs, out int watchdog) ||
             !int.TryParse(Sensitivity, out int sensitivity) || !int.TryParse(TimeoutMs, out int timeout))
-            return "Chu kỳ, watchdog, độ nhạy và thời hạn I/O phải là số nguyên.";
+            return "Scan interval, watchdog, sensitivity, and I/O timeout must be integers.";
         next = new(scan, AutoStart, watchdog, sensitivity, timeout, PipeName.Trim());
         if (Client.State != RuntimeClientState.Disconnected && next.PipeName != _project.Runtime.PipeName)
-            return "Ngắt kết nối trước khi thay đổi tên kênh.";
+            return "Disconnect before changing the pipe name.";
         return next.Validate();
     }
 
@@ -221,9 +221,9 @@ public sealed partial class ControllerDashboardViewModel : DocumentViewModelBase
     {
         if (Settings(out var value) is { } error) throw new InvalidDataException(error);
         if (AutoStart && !_project.Runtime.AutoStart &&
-            !_prompt.Confirm("Sau mất điện, nếu Runtime được mở lại sau khi đang RUN, máy có thể tự chạy. " +
-                "Chỉ bật khi thiết kế liên động và quy trình vận hành cho phép.", "Bật tự chạy lại?"))
-            throw new InvalidOperationException("Chưa xác nhận tự chạy lại.");
+            !_prompt.Confirm("After a power loss, if the Runtime restarts while previously in RUN, the machine may start automatically. " +
+                "Enable only if interlocks and operating procedures permit.", "Enable AutoStart?"))
+            throw new InvalidOperationException("AutoStart was not confirmed.");
         return value!;
     }
 
@@ -353,7 +353,7 @@ public sealed partial class ControllerDashboardViewModel : DocumentViewModelBase
         {
             object value = signal.CanToggle ? signal.Display != "TRUE" : TagValueParser.Parse(signal.Tag.DataType, signal.Entry);
             var response = await Client.SetSimulationInputAsync(signal.Tag.Name, value);
-            Notice = response.Ok ? $"{signal.Tag.Name}  ←  {value}" : response.Error ?? "Không ghi được tín hiệu.";
+            Notice = response.Ok ? $"{signal.Tag.Name}  ←  {value}" : response.Error ?? "Failed to write signal.";
         }
         catch (Exception ex) { Notice = ex.Message; }
     }
@@ -386,7 +386,7 @@ public sealed partial class ControllerDashboardViewModel : DocumentViewModelBase
         {
             var text = log ? DiagnosticArchive.EventCsv(Events) : DiagnosticArchive.CycleCsv(Samples);
             await Task.Run(() => AtomicFile.WriteText(path, text));
-            Notice = $"Đã lưu {path}";
+            Notice = $"Saved {path}";
         }
         catch (Exception ex) { Notice = ex.Message; }
     }
@@ -398,7 +398,7 @@ public sealed partial class ControllerDashboardViewModel : DocumentViewModelBase
     {
         if (_disposed || Shell.Online is not { Transition: null } status)
         {
-            Notice = "Chờ Runtime kết nối và ổn định trước khi xuất.";
+            Notice = "Wait for Runtime to connect and stabilize before exporting.";
             return;
         }
         try
@@ -412,10 +412,10 @@ public sealed partial class ControllerDashboardViewModel : DocumentViewModelBase
             var report = await Client.GetDiagnosticsAsync(target, timeout.Token);
             if (_disposed) return;
             await Task.Run(() => DiagnosticArchive.Write(path, report, include));
-            Notice = $"Đã lưu {report.Cycles.Samples.Count} chu kỳ và {report.Events.Count} sự kiện ở {path}";
+            Notice = $"Saved {report.Cycles.Samples.Count} cycle(s) and {report.Events.Count} event(s) to {path}";
             IncludeMessages = false;
         }
-        catch (Exception ex) { Notice = $"Không xuất được báo cáo · {ex.Message}"; }
+        catch (Exception ex) { Notice = $"Failed to export diagnostics · {ex.Message}"; }
     }
 
     public void Dispose()

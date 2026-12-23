@@ -21,5 +21,5 @@ public class ThemeBrushConverter : IMultiValueConverter
     }
 
     public object?[] ConvertBack(object? value, Type[] targetTypes, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException("Chỉ dùng một chiều.");
+        throw new NotSupportedException("One-way binding only.");
 }

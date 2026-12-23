@@ -50,10 +50,10 @@ public class RuntimeProcessLauncher
 
         if (!target.IsLocal)
             return new LaunchResult(LaunchOutcome.SkippedRemote,
-                $"Runtime nằm ở '{target.Host}' — Studio chỉ kết nối, không tự khởi động.");
+                $"Runtime is on '{target.Host}' — Studio connects only and does not launch remote processes.");
 
         if (!Protocol.ProtocolConstants.IsValidPipeName(target.PipeName))
-            return new(LaunchOutcome.Failed, "Tên pipe không hợp lệ.");
+            return new(LaunchOutcome.Failed, "Invalid pipe name.");
 
         if (await Task.Run(() => IsPipeAvailable(target.PipeName), cancellationToken).ConfigureAwait(false))
             return new LaunchResult(LaunchOutcome.AlreadyRunning);
@@ -63,8 +63,8 @@ public class RuntimeProcessLauncher
         if (executable is null)
         {
             return new LaunchResult(LaunchOutcome.Failed,
-                $"Không tìm thấy '{ExecutableName}' trong '{SearchDirectory ?? AppContext.BaseDirectory}'. " +
-                "Hãy khởi động Runtime bằng tay, hoặc kiểm tra lại cách đóng gói.");
+                $"'{ExecutableName}' not found in '{SearchDirectory ?? AppContext.BaseDirectory}'. " +
+                "Start the Runtime manually or verify your installation.");
         }
 
         try
@@ -75,20 +75,20 @@ public class RuntimeProcessLauncher
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
-            return new(LaunchOutcome.Failed, $"Không thể mở Runtime · {ex.Message}");
+            return new(LaunchOutcome.Failed, $"Unable to launch Runtime · {ex.Message}");
         }
         cancellationToken.ThrowIfCancellationRequested();
         using var process = StartProcess(executable, target);
 
         if (process is null)
-            return new LaunchResult(LaunchOutcome.Failed, $"Khởi động '{executable}' thất bại.");
+            return new LaunchResult(LaunchOutcome.Failed, $"Failed to start '{executable}'.");
 
         bool ready = await WaitForPipeAsync(target.PipeName, cancellationToken).ConfigureAwait(false);
 
         return ready
             ? new LaunchResult(LaunchOutcome.Started, null, process.Id)
             : new LaunchResult(LaunchOutcome.Failed,
-                $"Đã khởi động Runtime nhưng pipe '{target.PipeName}' không sẵn sàng sau " +
+                $"Runtime started, but pipe '{target.PipeName}' was not ready after " +
                 $"{PipeReadyTimeoutMs / 1000}s.", process.Id);
     }
 
@@ -202,5 +202,5 @@ public class RuntimeProcessLauncher
     /// Câu cảnh báo hiện khi người dùng đóng Studio lúc Runtime đang chạy máy.
     /// </summary>
     public const string ClosingWhileRunningWarning =
-        "Runtime vẫn đang chạy máy. Đóng Studio sẽ không dừng máy.";
+        "Runtime is still running. Closing Studio will not stop the PLC.";
 }

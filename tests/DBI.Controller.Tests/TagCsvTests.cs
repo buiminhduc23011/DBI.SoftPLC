@@ -152,7 +152,7 @@ public sealed class TagCsvTests
         prompt.ConfirmAnswer = true;
         prompt.DuringPreview = _ => doc.Rows[0].Comment = "Thay đổi trong lúc xem";
         await doc.ImportCsvCommand.ExecuteAsync(null);
-        Assert.Contains("thay đổi", Assert.Single(prompt.Errors));
+        Assert.Contains("changed", Assert.Single(prompt.Errors));
         Assert.Equal("DI:2", doc.Rows[0].Address);
         Assert.Equal("Thay đổi trong lúc xem", doc.Rows[0].Comment);
         prompt.DuringPreview = null;

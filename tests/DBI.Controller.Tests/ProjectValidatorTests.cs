@@ -52,7 +52,7 @@ public class ProjectValidatorTests
 
         var issues = ProjectValidator.Validate(project);
 
-        Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Message.Contains("không hợp lệ"));
+        Assert.Contains(issues, i => i.Severity == IssueSeverity.Error && i.Message.Contains("invalid"));
     }
 
     [Theory]
@@ -80,7 +80,7 @@ public class ProjectValidatorTests
         project.TagTables[0].Tags.Add(Tag("Motor"));
 
         Assert.Contains(ProjectValidator.Validate(project),
-            i => i.Severity == IssueSeverity.Error && i.Message.Contains("Đã có tag tên"));
+            i => i.Severity == IssueSeverity.Error && i.Message.Contains("Duplicate tag name"));
     }
 
     [Fact]
@@ -92,7 +92,7 @@ public class ProjectValidatorTests
         project.TagTables[0].Tags.Add(Tag("motor"));
 
         Assert.Contains(ProjectValidator.Validate(project),
-            i => i.Severity == IssueSeverity.Error && i.Message.Contains("Đã có tag tên"));
+            i => i.Severity == IssueSeverity.Error && i.Message.Contains("Duplicate tag name"));
     }
 
     [Fact]
@@ -103,7 +103,7 @@ public class ProjectValidatorTests
         project.TagTables.Add(new TagTable { Name = "Bảng 2", Tags = { Tag("Motor") } });
 
         Assert.Contains(ProjectValidator.Validate(project),
-            i => i.Severity == IssueSeverity.Error && i.Message.Contains("Đã có tag tên"));
+            i => i.Severity == IssueSeverity.Error && i.Message.Contains("Duplicate tag name"));
     }
 
     // ── Luật 3: tên tag không phải từ khoá C# ────────────────────────────────────
@@ -119,7 +119,7 @@ public class ProjectValidatorTests
         project.TagTables[0].Tags.Add(Tag(keyword));
 
         Assert.Contains(ProjectValidator.Validate(project),
-            i => i.Severity == IssueSeverity.Error && i.Message.Contains("từ khoá C#"));
+            i => i.Severity == IssueSeverity.Error && i.Message.Contains("C# reserved keyword"));
     }
 
     [Theory]
@@ -188,7 +188,7 @@ public class ProjectValidatorTests
         project.Blocks.Clear();
 
         Assert.Contains(ProjectValidator.Validate(project),
-            i => i.Severity == IssueSeverity.Error && i.Message.Contains("đúng một khối Main"));
+            i => i.Severity == IssueSeverity.Error && i.Message.Contains("exactly one Main block"));
     }
 
     [Fact]
@@ -198,7 +198,7 @@ public class ProjectValidatorTests
         project.Blocks.Add(new CodeBlock { Name = "Main2", Kind = BlockKind.Main, FileName = "Blocks/Main2.cs" });
 
         Assert.Contains(ProjectValidator.Validate(project),
-            i => i.Severity == IssueSeverity.Error && i.Message.Contains("đúng một khối Main"));
+            i => i.Severity == IssueSeverity.Error && i.Message.Contains("exactly one Main block"));
     }
 
     // ── Luật 6: tên khối không trùng ─────────────────────────────────────────────
@@ -211,7 +211,7 @@ public class ProjectValidatorTests
         project.Blocks.Add(new CodeBlock { Name = "Conveyor", FileName = "Blocks/Conveyor2.cs" });
 
         Assert.Contains(ProjectValidator.Validate(project),
-            i => i.Severity == IssueSeverity.Error && i.Message.Contains("Đã có khối tên"));
+            i => i.Severity == IssueSeverity.Error && i.Message.Contains("A block named"));
     }
 
     [Fact]
@@ -222,6 +222,6 @@ public class ProjectValidatorTests
         project.Blocks.Add(new CodeBlock { Name = "conveyor", FileName = "Blocks/conveyor.cs" });
 
         Assert.Contains(ProjectValidator.Validate(project),
-            i => i.Severity == IssueSeverity.Error && i.Message.Contains("Đã có khối tên"));
+            i => i.Severity == IssueSeverity.Error && i.Message.Contains("A block named"));
     }
 }

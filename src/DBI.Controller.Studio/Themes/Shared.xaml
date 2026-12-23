@@ -1236,17 +1236,17 @@
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <adcontrols:DropDownControlArea DropDownContextMenu="{Binding Model.Root.Manager.AnchorableContextMenu, RelativeSource={RelativeSource TemplatedParent}}">
-                                    <Button x:Name="PART_BtnDropDown" Style="{StaticResource ToolBarIconButton}" Width="22" Height="22" Padding="0" ToolTip="Tùy chọn">
+                                    <Button x:Name="PART_BtnDropDown" Style="{StaticResource ToolBarIconButton}" Width="22" Height="22" Padding="0" ToolTip="Options">
                                         <iconPacks:PackIconCodicons Kind="ChevronDown" Width="10" Height="10" Foreground="{DynamicResource TextSecondary}" />
                                     </Button>
                                 </adcontrols:DropDownControlArea>
                                 <Button x:Name="PART_BtnAutoHide" Style="{StaticResource ToolBarIconButton}" Width="22" Height="22" Padding="0"
-                                        ToolTip="Tự ẩn"
+                                        ToolTip="Auto Hide"
                                         Command="{Binding LayoutItem.AutoHideCommand, RelativeSource={RelativeSource TemplatedParent}}">
                                     <iconPacks:PackIconCodicons Kind="Pin" Width="12" Height="12" Foreground="{DynamicResource TextSecondary}" />
                                 </Button>
                                 <Button x:Name="PART_BtnClose" Style="{StaticResource ToolBarIconButton}" Width="22" Height="22" Padding="0"
-                                        ToolTip="Đóng"
+                                        ToolTip="Close"
                                         Command="{Binding LayoutItem.CloseCommand, RelativeSource={RelativeSource TemplatedParent}}"
                                         Visibility="{Binding Model.CanClose, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource BoolToVisibility}}">
                                     <iconPacks:PackIconCodicons Kind="Close" Width="12" Height="12" Foreground="{DynamicResource TextSecondary}" />
@@ -1293,7 +1293,7 @@
                                     Command="{Binding LayoutItem.CloseCommand, RelativeSource={RelativeSource TemplatedParent}}"
                                     Visibility="{Binding Model.CanClose, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource BoolToVisibility}}"
                                     Style="{StaticResource ToolBarIconButton}" Width="16" Height="16" Padding="0" Margin="2,0,0,0"
-                                    ToolTip="Đóng (Ctrl+F4)">
+                                    ToolTip="Close (Ctrl+F4)">
                                 <iconPacks:PackIconCodicons Kind="Close" Width="10" Height="10" Foreground="{DynamicResource TextSecondary}" />
                             </Button>
                         </Grid>

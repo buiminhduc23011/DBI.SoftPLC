@@ -48,7 +48,7 @@ public class PanelTests
         using var host = new RuntimeHost(store);
         Assert.False(await host.TryRestoreLastDeploymentAsync());
         Assert.Equal(RuntimeState.NoProgram, host.State);
-        Assert.Contains("Khôi phục", host.GetStatus().StorageError);
+        Assert.Contains("Restore", host.GetStatus().StorageError);
     }
 
     [Fact]

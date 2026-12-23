@@ -39,15 +39,15 @@ public static class RuntimeInventory
         if (!controller && !sdk && !(File.Exists(Path.Combine(directory, "coreclr.dll")) &&
             File.Exists(Path.Combine(directory, "DBI.Controller.Panel.dll")))) return;
         if (controller && sdk)
-            throw new InvalidDataException("Không đặt boot.dbiplc hoặc gói PLC vào Runtime SDK. Dùng --boot với đường dẫn riêng.");
+            throw new InvalidDataException("Do not place boot.dbiplc or a PLC package inside the Runtime SDK. Use --boot with a separate path.");
 
         var hashes = controller ? ReadList(directory, ControllerList) : ReadSdk(directory);
         foreach (var file in RequiredFiles)
             if (!(file == PanelFile && controller) && !hashes.ContainsKey(file))
-                throw new InvalidDataException($"Thiếu {file} trong danh sách SHA-256.");
+                throw new InvalidDataException($"Missing {file} in SHA-256 manifest.");
         if (controller && (!hashes.ContainsKey(Boot) ||
             hashes.Keys.Count(s => s.EndsWith("-PLC.exe", StringComparison.OrdinalIgnoreCase)) != 1))
-            throw new InvalidDataException("Gói PLC thiếu chương trình boot hoặc EXE vận hành trong SHA256SUMS.txt.");
+            throw new InvalidDataException("PLC package is missing the boot program or operator EXE in SHA256SUMS.txt.");
 
         foreach (var (file, expected) in hashes)
         {
@@ -55,7 +55,7 @@ public static class RuntimeInventory
             string path = Path.Combine(directory, file);
             RequireFile(path);
             if (!HashFile(path).Equals(expected, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Sai SHA-256 · {file}. Cài lại đúng gói trước khi khởi động Runtime.");
+                throw new InvalidDataException($"SHA-256 mismatch · {file}. Reinstall the correct package before starting Runtime.");
         }
 
         // Inno Setup có thể thêm unins000.exe, .dat và tệp nhật ký riêng.
@@ -68,10 +68,10 @@ public static class RuntimeInventory
                  leaf.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase) ||
                  leaf.EndsWith(".runtimeconfig.dev.json", StringComparison.OrdinalIgnoreCase) ||
                  leaf.EndsWith("-PLC.exe", StringComparison.OrdinalIgnoreCase)) && !hashes.ContainsKey(leaf))
-                throw new InvalidDataException($"Tệp nằm ngoài danh sách SHA-256 · {leaf}. Kiểm tra thư mục cài đặt.");
+                throw new InvalidDataException($"File not listed in SHA-256 manifest · {leaf}. Check the installation directory.");
         }
         if (panelRevision != null && DeploymentBundle.Read(Path.Combine(directory, Boot)).Revision != panelRevision)
-            throw new InvalidDataException("Gói boot đã thay đổi. Mở lại cửa sổ vận hành trước khi chạy.");
+            throw new InvalidDataException("Boot package has changed. Reopen the operator panel before running.");
     }
 
     public static IReadOnlyDictionary<string, string> ReadSdk(string directory) => ReadList(directory, SdkList);
@@ -86,7 +86,7 @@ public static class RuntimeInventory
     {
         var info = new FileInfo(path);
         if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidDataException($"Thiếu tệp hoặc tệp liên kết không hợp lệ · {info.Name}.");
+            throw new InvalidDataException($"Missing file or invalid symbolic link · {info.Name}.");
     }
 
     public static bool IsReservedFile(string name) =>
@@ -100,20 +100,20 @@ public static class RuntimeInventory
         RequireFile(path);
         using var file = File.OpenRead(path);
         if (file.Length is 0 or > 1024 * 1024)
-            throw new InvalidDataException($"Kích thước {name} không hợp lệ.");
+            throw new InvalidDataException($"Invalid size for {name}.");
         using var reader = new StreamReader(file, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
         var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var invalid = Path.GetInvalidFileNameChars();
         while (reader.ReadLine() is { } line)
         {
             if (line.Length is <= 66 or > 321 || line[64..66] != "  " || line[..64].Any(c => !char.IsAsciiHexDigit(c)))
-                throw new InvalidDataException($"Sai định dạng {name}.");
+                throw new InvalidDataException($"Invalid format in {name}.");
             var leaf = line[66..];
             if (leaf.IndexOfAny(invalid) >= 0 || leaf.IndexOfAny(['/', '\\', ':']) >= 0 || leaf.Any(char.IsControl) ||
                 leaf.EndsWith('.') || leaf.Trim() != leaf || IsReservedFile(leaf) ||
                 leaf.Equals(name, StringComparison.OrdinalIgnoreCase) ||
                 hashes.Count >= 4096 || !hashes.TryAdd(leaf, line[..64]))
-                throw new InvalidDataException($"Tên tệp trùng hoặc không hợp lệ trong {name}.");
+                throw new InvalidDataException($"Duplicate or invalid filename in {name}.");
         }
         return hashes;
     }

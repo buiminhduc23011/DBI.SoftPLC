@@ -9,7 +9,7 @@ namespace DBI.Controller.Studio.Core.Services;
 /// <summary>Đóng gói cục bộ những dữ liệu đã có trên IPC. Không quét thư mục dữ liệu hay dự án.</summary>
 public static class DiagnosticArchive
 {
-    private const string Hidden = "[đã ẩn]";
+    private const string Hidden = "[redacted]";
     private static readonly JsonSerializerOptions Pretty = new(ProtocolJson.Options) { WriteIndented = true };
 
     internal static string CycleCsv(IEnumerable<CycleSample> samples) =>
@@ -31,13 +31,13 @@ public static class DiagnosticArchive
     public static void Write(string destination, RuntimeDiagnostics report, bool includeMessages = false)
     {
         if (!string.Equals(Path.GetExtension(destination), ".zip", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Chọn tệp .zip để lưu báo cáo chẩn đoán.");
+            throw new ArgumentException("Select a .zip file to save the diagnostic archive.");
         var samples = report.Cycles.Samples;
         if (report.Status.RunId == Guid.Empty || report.Status.RunId != report.Cycles.RunId ||
             report.Status.Transition != null || samples.Count > CycleBatch.Capacity ||
             samples.Count > 0 && (samples[0].Cycle < 1 || samples[^1].Cycle > report.Status.CycleCount ||
                 samples.Where((s, i) => i > 0 && s.Cycle <= samples[i - 1].Cycle).Any()))
-            throw new InvalidDataException("Dữ liệu chu kỳ không khớp với trạng thái Runtime.");
+            throw new InvalidDataException("Cycle data does not match Runtime status.");
 
         string? Detail(string? text) => text == null || includeMessages ? text : Hidden;
         var status = report.Status with
@@ -70,21 +70,21 @@ public static class DiagnosticArchive
             Add("events.csv", EventCsv(events));
             Add("BAO-CAO.txt", $"""
                 DBI.SoftPLC    {report.RuntimeVersion}    {report.CapturedAt:O}
-                {status.ProjectName ?? "Chưa nạp"}    {report.Pipe}    {status.State}
-                Phiên bản    {status.Revision ?? "—"}
-                Lượt chạy    {status.RunId}
-                Chu kỳ đã quét    {status.CycleCount}    Quá hạn    {status.OverrunCount}    Mốc bị lỡ    {status.MissedCycles}
-                Scan lớn nhất    {status.MaxScanMs:F3} ms    Jitter lớn nhất    {status.MaxJitterMs:F3} ms
-                Force    {status.ForceCount}    RETAIN    {status.Retain?.Count ?? 0}    Khóa bảo trì    {(status.Maintenance ? "Có" : "Không")}
-                Lỗi Runtime    {status.FaultMessage ?? "—"}
-                Lỗi lưu trữ    {status.StorageError ?? "—"}
+                {status.ProjectName ?? "Not loaded"}    {report.Pipe}    {status.State}
+                Revision    {status.Revision ?? "—"}
+                Run ID    {status.RunId}
+                Scan Cycles    {status.CycleCount}    Overruns    {status.OverrunCount}    Missed    {status.MissedCycles}
+                Max Scan    {status.MaxScanMs:F3} ms    Max Jitter    {status.MaxJitterMs:F3} ms
+                Force    {status.ForceCount}    RETAIN    {status.Retain?.Count ?? 0}    Maintenance Lock    {(status.Maintenance ? "Yes" : "No")}
+                Runtime Fault    {status.FaultMessage ?? "—"}
+                Storage Error    {status.StorageError ?? "—"}
 
-                status.json    Thông tin Runtime và cấu hình thời gian. Trường pipe là kênh thực tế.
-                devices.csv    {report.Devices.Count} thiết bị tại thời điểm lấy báo cáo. Ô trống là chưa có số liệu.
-                cycles.csv    {samples.Count} mẫu gần cuối lượt quét, thời gian UTC. Hai cột cuối là bộ đếm tích lũy.
-                events.csv    {report.Events.Count} sự kiện theo thứ tự mới nhất trước. Nhật ký có thể gồm các lượt trước.
-                {(includeMessages ? "Đã kèm nội dung lỗi và nhật ký. Kiểm tra thông tin nhạy cảm trước khi chia sẻ." :
-                    "Đã ẩn nội dung lỗi và nhật ký. Tên dự án, kênh và thiết bị vẫn có trong báo cáo.")}
+                status.json    Runtime status and timing configuration. The pipe field is the active IPC pipe.
+                devices.csv    {report.Devices.Count} device(s) at capture time. Empty cells indicate no metrics yet.
+                cycles.csv    {samples.Count} recent scan samples in UTC. The last two columns are cumulative counters.
+                events.csv    {report.Events.Count} event(s), newest first. Log may include earlier runs.
+                {(includeMessages ? "Error details and event messages are included. Review for sensitive data before sharing." :
+                    "Error details and event messages are redacted. Project name, pipe, and device names remain in the report.")}
                 """);
             Add("SHA256SUMS.txt", string.Join("\r\n", hashes) + "\r\n");
         }

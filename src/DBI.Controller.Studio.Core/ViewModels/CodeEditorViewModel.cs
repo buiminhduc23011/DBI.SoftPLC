@@ -86,12 +86,12 @@ public partial class CodeEditorViewModel : DocumentViewModelBase, IDisposable
         var target = IoReferences.AtCaret(Text, offset);
         if (target == null)
         {
-            message = "Hàm có nhiều tham số IOContainer. Hãy nhập tên tham số và tên tag trực tiếp.";
+            message = "Method has multiple IOContainer parameters. Enter the parameter and tag name directly.";
             return null;
         }
         string reference = $"{target}.{IoCodeGenerator.SanitizePropertyName(name)}";
         InsertAtCaret(reference);
-        message = $"Đã chèn {reference} vào '{Title}'.";
+        message = $"Inserted {reference} into '{Title}'.";
         return reference;
     }
 
@@ -101,8 +101,8 @@ public partial class CodeEditorViewModel : DocumentViewModelBase, IDisposable
         if (!InstructionInsertion.TryCreate(Text, offset, card, out var edit, out message) || edit == null)
             return false;
         ApplyInsertion(edit.Source, edit.Selection, "false".Length);
-        message = $"Đã chèn {card.Code} · {edit.Instance}. Thay false bằng tín hiệu hoặc điều kiện, dùng {edit.Instance}." +
-            (card.Code == "CTUD" ? "QU và QD để đọc trạng thái." : "Q để đọc trạng thái.");
+        message = $"Inserted {card.Code} · {edit.Instance}. Replace false with a signal or condition, and read {edit.Instance}." +
+            (card.Code == "CTUD" ? "QU and QD for output state." : "Q for output state.");
         return true;
     }
 
@@ -187,7 +187,7 @@ public partial class CodeEditorViewModel : DocumentViewModelBase, IDisposable
     public void RequireUnchanged()
     {
         if (WasModifiedOnDisk())
-            throw new IOException($"Tệp '{Block.FileName}' vừa thay đổi trên đĩa. Hãy sao chép phần cần giữ rồi đóng và mở lại khối.");
+            throw new IOException($"File '{Block.FileName}' was modified on disk. Copy any changes you want to keep, then close and reopen the block.");
     }
 
     public override async Task SaveAsync()
@@ -198,7 +198,7 @@ public partial class CodeEditorViewModel : DocumentViewModelBase, IDisposable
         string snapshot = Text;
         string path = _absolutePath;
         if (System.Text.Encoding.UTF8.GetByteCount(snapshot) > ProjectService.MaxSourceBytes)
-            throw new IOException("Một tệp khối chỉ được phép tối đa 4 MiB.");
+            throw new IOException("A block file cannot exceed 4 MiB.");
         await Task.Run(() =>
         {
             RequireUnchanged();

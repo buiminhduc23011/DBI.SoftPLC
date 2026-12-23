@@ -42,7 +42,7 @@ public sealed class NamedPipeTransport : IIpcTransport
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         if (IsConnected) return;
-        if (_pipe is not null) throw new IOException("Phiên IPC đã đóng, cần tạo phiên mới.");
+        if (_pipe is not null) throw new IOException("IPC session is closed; create a new session.");
 
         var pipe = new NamedPipeClientStream(
             _serverName, _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -56,11 +56,11 @@ public sealed class NamedPipeTransport : IIpcTransport
 
     public async Task<IpcResponse> SendAsync(IpcRequest request, CancellationToken cancellationToken = default)
     {
-        var pipe = _pipe ?? throw new InvalidOperationException("Chưa kết nối tới Runtime.");
+        var pipe = _pipe ?? throw new InvalidOperationException("Not connected to Runtime.");
 
         var completion = new TaskCompletionSource<IpcResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!_pending.TryAdd(request.RequestId, completion))
-            throw new InvalidOperationException("RequestId đang sử dụng.");
+            throw new InvalidOperationException("RequestId is already in use.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(request.Type is CommandType.Deploy or CommandType.Rollback
             or CommandType.Start or CommandType.Stop or CommandType.ForceTag or CommandType.WriteTag or CommandType.ReleaseAllForces
@@ -91,7 +91,7 @@ public sealed class NamedPipeTransport : IIpcTransport
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new TimeoutException($"Runtime không phản hồi lệnh {request.Type}. Hãy kiểm tra trạng thái trước khi gửi lại.");
+            throw new TimeoutException($"Runtime did not respond to {request.Type}. Check Runtime status before retrying.");
         }
         finally
         {
@@ -108,7 +108,7 @@ public sealed class NamedPipeTransport : IIpcTransport
 
     private async Task ReadLoopAsync(CancellationToken ct)
     {
-        string reason = "Kết nối tới Runtime đã đóng.";
+        string reason = "Connection to Runtime closed.";
 
         try
         {
@@ -126,7 +126,7 @@ public sealed class NamedPipeTransport : IIpcTransport
         }
         catch (Exception ex)
         {
-            reason = $"Mất kết nối tới Runtime: {ex.Message}";
+            reason = $"Lost connection to Runtime: {ex.Message}";
         }
 
         _closed = reason;
@@ -157,7 +157,7 @@ public sealed class NamedPipeTransport : IIpcTransport
 
         var push = ProtocolJson.Deserialize<IpcPush>(json);
         if (push is not null && !_pushes.Writer.TryWrite(push))
-            throw new IOException("Quá tải luồng giám sát. Cần đồng bộ lại giá trị.");
+            throw new IOException("Monitoring stream overloaded. Resynchronize tag values.");
     }
 
     private void FailPending(string reason)
@@ -173,16 +173,16 @@ public sealed class NamedPipeTransport : IIpcTransport
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
 
-        _closed = "Transport đã đóng.";
+        _closed = "Transport closed.";
         _readLoopCts?.Cancel();
 
         if (_readLoop is not null)
         {
             try { await _readLoop.ConfigureAwait(false); }
-            catch (OperationCanceledException) { /* dừng theo yêu cầu */ }
+            catch (OperationCanceledException) { /* canceled as requested */ }
         }
 
-        FailPending("Transport đã đóng.");
+        FailPending("Transport closed.");
         _pushes.Writer.TryComplete();
 
         _pipe?.Dispose();

@@ -45,7 +45,7 @@ public static class IpcFraming
         if (payload.Length > ProtocolConstants.MaxMessageBytes)
         {
             throw new InvalidOperationException(
-                $"Bản tin {payload.Length:N0} byte vượt giới hạn {ProtocolConstants.MaxMessageBytes:N0} byte.");
+                $"Message of {payload.Length:N0} bytes exceeds limit of {ProtocolConstants.MaxMessageBytes:N0} bytes.");
         }
 
         byte[] header = new byte[4];
@@ -68,14 +68,14 @@ public static class IpcFraming
         if (length < 0 || length > ProtocolConstants.MaxMessageBytes)
         {
             throw new InvalidDataException(
-                $"Độ dài bản tin không hợp lệ: {length}. Kết nối có thể đã lệch khung.");
+                $"Invalid message length: {length}. The connection may be out of frame sync.");
         }
 
         if (length == 0) return string.Empty;
 
         byte[] payload = new byte[length];
         if (!await ReadExactlyAsync(stream, payload, ct).ConfigureAwait(false))
-            throw new EndOfStreamException("Kết nối đứt giữa lúc đang đọc bản tin.");
+            throw new EndOfStreamException("Connection closed while reading message.");
 
         return Encoding.UTF8.GetString(payload);
     }
@@ -93,7 +93,7 @@ public static class IpcFraming
             int read = await stream.ReadAsync(buffer.AsMemory(offset), ct).ConfigureAwait(false);
 
             if (read == 0)
-                return offset == 0 ? false : throw new EndOfStreamException("Kết nối đứt giữa chừng.");
+                return offset == 0 ? false : throw new EndOfStreamException("Connection closed unexpectedly.");
 
             offset += read;
         }

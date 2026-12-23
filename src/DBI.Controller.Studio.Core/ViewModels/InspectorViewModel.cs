@@ -72,7 +72,7 @@ public partial class InspectorViewModel : PaneViewModelBase
     private int _selectedTabIndex;
 
     [ObservableProperty]
-    private string _selectedNodeTitle = "(chưa chọn gì)";
+    private string _selectedNodeTitle = "(nothing selected)";
 
     public void ShowProperties(string nodeTitle, IEnumerable<PropertyRow> rows)
     {

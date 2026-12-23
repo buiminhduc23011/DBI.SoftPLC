@@ -453,7 +453,7 @@ public class RuntimeClientTests
             name.Contains("Shutdown", StringComparison.OrdinalIgnoreCase));
 
         // Và phải nói thẳng với người vận hành rằng đóng Studio không dừng máy.
-        Assert.Contains("không dừng máy", RuntimeProcessLauncher.ClosingWhileRunningWarning,
+        Assert.Contains("will not stop the PLC", RuntimeProcessLauncher.ClosingWhileRunningWarning,
             StringComparison.OrdinalIgnoreCase);
     }
 

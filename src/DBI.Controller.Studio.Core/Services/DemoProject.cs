@@ -9,7 +9,7 @@ public static class DemoProject
         if (source is null && !Directory.Exists(root))
             root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Samples", "DemoProject"));
         const string name = "DemoProject.dbiproj";
-        if (!File.Exists(Path.Combine(root, name))) throw new FileNotFoundException($"Thiếu mẫu {name} tại {root}.");
+        if (!File.Exists(Path.Combine(root, name))) throw new FileNotFoundException($"Missing sample {name} at {root}.");
         string parent = Path.Combine(documents ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
             "DBI SoftPLC", "Projects");
         string target = Path.Combine(parent, $"DemoProject-{DateTime.Now:yyyyMMdd-HHmmss}");

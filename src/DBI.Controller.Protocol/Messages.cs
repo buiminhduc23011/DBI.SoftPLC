@@ -125,11 +125,11 @@ public record StatusResponse(
 public sealed record RetainInfo(int Count, DateTimeOffset? SavedAt, bool ReviewRequired)
 {
     [System.Text.Json.Serialization.JsonIgnore]
-    public string Description => $"RETAIN · {Count} tag · " +
-        (SavedAt is { } stamp ? $"lưu lúc {stamp.ToLocalTime():dd/MM/yyyy HH:mm:ss}" : "chưa có lần lưu, mặc định bằng 0");
+    public string Description => $"RETAIN · {Count} tags · " +
+        (SavedAt is { } stamp ? $"saved at {stamp.ToLocalTime():yyyy-MM-dd HH:mm:ss}" : "never saved, defaulting to 0");
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public string? Warning => ReviewRequired ? "Lượt trước bị gián đoạn. Kiểm tra " + Description + " trước khi RUN." : null;
+    public string? Warning => ReviewRequired ? "Previous run was interrupted. Review " + Description + " before starting RUN." : null;
 }
 
 /// <summary>Đọc từ bộ đệm Runtime. Không gửi mã nguồn, assembly, cấu hình thiết bị hay giá trị tag.</summary>
@@ -157,12 +157,12 @@ public sealed record ControllerSettings(
 {
     public string? Validate()
     {
-        if (!ProtocolConstants.IsValidPipeName(PipeName)) return "Tên pipe chỉ dùng chữ ASCII, số, dấu chấm, _ và -.";
-        if (ScanIntervalMs is < 1 or > 60000) return "Chu kỳ quét phải nằm trong 1–60000 ms.";
-        if (WatchdogMs is < 1 or > 60000) return "Watchdog phải nằm trong 1–60000 ms.";
-        if (WatchdogSensitivity is < 1 or > 100) return "Độ nhạy watchdog phải nằm trong 1–100.";
+        if (!ProtocolConstants.IsValidPipeName(PipeName)) return "Pipe name may only contain ASCII letters, digits, '.', '_', and '-'.";
+        if (ScanIntervalMs is < 1 or > 60000) return "Scan interval must be between 1 and 60000 ms.";
+        if (WatchdogMs is < 1 or > 60000) return "Watchdog timeout must be between 1 and 60000 ms.";
+        if (WatchdogSensitivity is < 1 or > 100) return "Watchdog sensitivity must be between 1 and 100.";
         if (IoTimeoutMs < ScanIntervalMs || IoTimeoutMs > 120000)
-            return "Thời hạn I/O phải từ một chu kỳ quét tới 120000 ms.";
+            return "I/O timeout must be between one scan interval and 120000 ms.";
         return null;
     }
 }

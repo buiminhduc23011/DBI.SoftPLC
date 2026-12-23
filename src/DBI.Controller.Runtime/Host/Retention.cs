@@ -12,7 +12,7 @@ public sealed record RetainSnapshot(DateTimeOffset SavedAt, List<RetainedValue> 
     public static RetainSnapshot? Capture(MemorySnapshot image, IReadOnlyList<TagRoute> routes)
     {
         if (!routes.Any(t => t.Retain)) return null;
-        if (image.ForceCount > 0) throw new InvalidOperationException("Cần xóa Force trước khi lưu RETAIN.");
+        if (image.ForceCount > 0) throw new InvalidOperationException("Clear all active Forces before saving RETAIN values.");
         var values = new List<RetainedValue>();
         foreach (var route in routes)
         {
@@ -23,12 +23,12 @@ public sealed record RetainSnapshot(DateTimeOffset SavedAt, List<RetainedValue> 
                 TagDataType.Bool => image.GetRawOutputBool(tag) ? 1d : 0d,
                 TagDataType.Int => image.GetRawOutputInt(tag),
                 TagDataType.Real => image.GetRawOutputFloat(tag),
-                _ => throw new InvalidDataException($"Kiểu RETAIN không hợp lệ · {tag}.")
+                _ => throw new InvalidDataException($"Invalid RETAIN data type · {tag}.")
             };
             values.Add(new(tag, route.DataType, value));
         }
         var result = new RetainSnapshot(DateTimeOffset.UtcNow, values);
-        return result.IsValidFor(routes) ? result : throw new InvalidDataException("Ảnh RETAIN không hợp lệ.");
+        return result.IsValidFor(routes) ? result : throw new InvalidDataException("Invalid RETAIN snapshot.");
     }
 
     public bool IsValidFor(IReadOnlyList<TagRoute> routes)

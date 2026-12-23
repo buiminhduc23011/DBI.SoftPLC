@@ -26,14 +26,14 @@ public sealed class UserProgramLoader
             var types = assembly.GetTypes().Where(t => !t.IsAbstract && !t.ContainsGenericParameters &&
                 typeof(IControllerProgramContract).IsAssignableFrom(t)).ToArray();
             if (types.Length != 1 || types[0].GetConstructor(Type.EmptyTypes) == null)
-                throw new InvalidOperationException("DLL cần đúng một ControllerProgram có constructor public không tham số.");
+                throw new InvalidOperationException("Assembly DLL must contain exactly one ControllerProgram with a public parameterless constructor.");
 
             // Gói cũ hoặc DLL biên dịch bên ngoài có thể chứa async void. Không tạo instance khi
             // callback vòng đời trả về trước khi hoàn thành và có thể ghi ra ngoài chu kỳ.
             var callbacks = types[0].GetInterfaceMap(typeof(IControllerProgramContract)).TargetMethods;
             foreach (var method in callbacks)
                 if (method.IsDefined(typeof(AsyncStateMachineAttribute), inherit: false))
-                    throw new InvalidOperationException($"DBI003 · {method.Name} phải chạy đồng bộ. Không hỗ trợ async void.");
+                    throw new InvalidOperationException($"DBI003 · {method.Name} must run synchronously. async void is not supported.");
 
             var program = (IControllerProgramContract)Activator.CreateInstance(types[0])!;
             program.Initialize(memoryImage);

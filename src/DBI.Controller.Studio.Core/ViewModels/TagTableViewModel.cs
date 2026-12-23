@@ -287,9 +287,9 @@ public sealed partial class TagTableViewModel : DocumentViewModelBase, IDisposab
 
         if (SelectedRow is { } target)
         {
-            if (target.IsMemory) return "Đổi hướng tag Memory thành Input hoặc Output trước khi gán thiết bị.";
+            if (target.IsMemory) return "Change the Memory tag direction to Input or Output before assigning a device.";
             if (target.DataType != dataType)
-                return $"Không khớp kiểu: {item.DataType} ≠ {target.DataType}";
+                return $"Type mismatch: {item.DataType} ≠ {target.DataType}";
 
             target.Device = item.Device;
             target.Address = item.Address;
@@ -300,7 +300,7 @@ public sealed partial class TagTableViewModel : DocumentViewModelBase, IDisposab
         // Dòng trống → tạo tag mới; Direction suy theo tiền tố địa chỉ quen thuộc của driver.
         var name = $"{item.Device}_{item.Address}";
         if (_table.Tags.Any(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-            return $"'{name}' đã tồn tại trong bảng.";
+            return $"'{name}' already exists in this table.";
 
         var tag = new Tag
         {
@@ -324,7 +324,7 @@ public sealed partial class TagTableViewModel : DocumentViewModelBase, IDisposab
         "bool" => TagDataType.Bool,
         "int" or "int16" or "int32" => TagDataType.Int,
         "real" or "float" => TagDataType.Real,
-        _ => throw new FormatException($"Kiểu dữ liệu không đọc được: '{text}'")
+        _ => throw new FormatException($"Unsupported data type: '{text}'")
     };
 
     /// <summary>Địa chỉ dạng số (Modbus 4xxxx) là vùng holding đọc về; mọi địa chỉ device đều Input.</summary>

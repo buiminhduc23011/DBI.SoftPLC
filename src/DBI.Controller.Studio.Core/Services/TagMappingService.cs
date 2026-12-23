@@ -10,7 +10,7 @@ public sealed class TagMappingService
     public TagMappingResult MapToTag(TagRowViewModel target, DeviceTagCandidate source)
     {
         if (target.DataType != source.DataType)
-            return TagMappingResult.Rejected($"Không khớp kiểu: {source.DataType} ≠ {target.DataType}");
+            return TagMappingResult.Rejected($"Type mismatch: {source.DataType} ≠ {target.DataType}");
 
         target.Device = source.DeviceName;
         target.Address = source.Address;

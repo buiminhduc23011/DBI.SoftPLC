@@ -71,7 +71,7 @@ public class ModbusDriverAdapter(
             "IR" => ModbusRegisterType.InputRegister,
             _ => ModbusRegisterType.Coil
         };
-        LastError = ok ? null : $"Tag '{route.TagName}' cần địa chỉ Coil, DI, HR hoặc IR và offset 0–65535.";
+        LastError = ok ? null : $"Tag '{route.TagName}' requires a Coil, DI, HR, or IR address with offset 0–65535.";
         return ok;
     }
 }

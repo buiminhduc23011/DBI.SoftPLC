@@ -55,14 +55,14 @@ public sealed class ControllerPackageBuilder
             string runtime = Path.GetFullPath(runtimeDirectory);
             string ext = Path.GetExtension(output).ToLowerInvariant();
             if (ext is not (".zip" or ".exe" or ".dbiplc"))
-                throw new ArgumentException("Chọn tệp ZIP, EXE hoặc DBIPLC.");
+                throw new ArgumentException("Select a ZIP, EXE, or DBIPLC file.");
             if (output.StartsWith(Path.TrimEndingDirectorySeparator(runtime) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Chọn nơi xuất bên ngoài thư mục Runtime.");
+                throw new InvalidOperationException("Select an output location outside the Runtime directory.");
             bundle.EnsureValid();
             if (ext == ".dbiplc") { bundle.Write(output); return; }
             foreach (string file in RuntimeInventory.RequiredFiles)
                 if (!File.Exists(Path.Combine(runtime, file)))
-                    throw new FileNotFoundException($"Thiếu {file} trong {runtime}. Dùng bộ SDK win-x64 hoặc chạy scripts/build-sdk.ps1.");
+                    throw new FileNotFoundException($"Missing {file} in {runtime}. Use the win-x64 SDK package or run scripts/build-sdk.ps1.");
 
             string name = FileStem(bundle.Program.ProjectName);
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -70,7 +70,7 @@ public sealed class ControllerPackageBuilder
             string pending = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                progress?.Report("Đang kiểm tra bộ Runtime win-x64…");
+                progress?.Report("Verifying win-x64 Runtime package…");
                 string payload = stage.CreateSubdirectory("Controller").FullName;
                 CopyRuntime(runtime, payload, name, ct);
                 string boot = Path.Combine(payload, "boot.dbiplc");
@@ -78,26 +78,26 @@ public sealed class ControllerPackageBuilder
                 _ = DeploymentBundle.Read(boot);
                 File.WriteAllText(Path.Combine(payload, "HUONG-DAN.txt"), $"""
                     DBI.SoftPLC   ·   {bundle.Program.ProjectName}
-                    Phiên bản  {bundle.Revision}
+                    Revision  {bundle.Revision}
                     Named Pipe  {bundle.Program.Settings!.PipeName}
-                    Chu kỳ  {bundle.Program.Settings.ScanIntervalMs} ms
-                    AutoStart hiệu lực  {(bundle.Program.Settings.AutoStart && !bundle.Program.TagRoutes.Any(t => t.Retain) ? "Bật" : "Tắt")}
-                    RETAIN  {bundle.Program.TagRoutes.Count(t => t.Retain)} tag Memory lưu khi STOP hoàn tất.
-                    Khi có RETAIN, sau gián đoạn cần kiểm tra bản lưu gần nhất rồi RUN thủ công.
-                    Nạp lại và khôi phục phiên bản chương trình khởi tạo lại RETAIN.
+                    Scan Cycle  {bundle.Program.Settings.ScanIntervalMs} ms
+                    Effective AutoStart  {(bundle.Program.Settings.AutoStart && !bundle.Program.TagRoutes.Any(t => t.Retain) ? "Enabled" : "Disabled")}
+                    RETAIN  {bundle.Program.TagRoutes.Count(t => t.Retain)} Memory tag(s) saved when STOP completes.
+                    When RETAIN tags are present, inspect the latest saved values after an interruption and start RUN manually.
+                    Redeploying or rolling back a program revision reinitializes RETAIN values.
 
-                    Giữ nguyên SHA256SUMS.txt cùng các tệp trong thư mục. Khi phát hiện lỗi, cài lại gói đã kiểm tra.
-                    Mở {name}-PLC.exe trên Windows x64.
-                    Kiểm tra đúng máy, tag, thiết bị, chiều I/O và liên động trước khi RUN.
-                    Để tránh tự chạy lúc mở tiến trình mới, thêm --no-autostart khi khởi động.
-                    F11 hoặc --kiosk để xem toàn màn hình. Esc để trở về cửa sổ.
-                    Tab Tín hiệu chỉ cho đổi Bool đầu vào của thiết bị Simulation khi RUN.
-                    Đóng cửa sổ không dừng Runtime. Muốn thoát cả hai, nhấn STOP rồi Thoát Runtime.
-                    Có thể mở lại cửa sổ hoặc dùng Studio cùng tài khoản Windows và pipe để kiểm tra.
-                    Tạo .norun trong thư mục dữ liệu để chặn RUN. Tệp này không dừng máy đang chạy.
-                    Nếu muốn vận hành từ console, dùng DBI.Controller.Runtime.exe.
-                    R rồi nhập RUN để chạy. S dừng, A reset lỗi, I xem thông tin, Q dừng và thoát.
-                    Không chạy song song hai Runtime cho cùng cơ cấu. Cần mạch an toàn độc lập.
+                    Keep SHA256SUMS.txt alongside the files in this folder. If verification fails, reinstall a verified package.
+                    Launch {name}-PLC.exe on Windows x64.
+                    Verify the target machine, tags, devices, I/O directions, and interlocks before entering RUN.
+                    To prevent auto-start when launching a new process, pass --no-autostart.
+                    Press F11 or pass --kiosk for fullscreen mode. Press Esc to return to windowed mode.
+                    The Signals tab only allows toggling Bool inputs on Simulation devices while in RUN.
+                    Closing the window does not stop the Runtime. To exit both, click STOP and then Exit Runtime.
+                    You can reopen the window or connect with Studio under the same Windows account and pipe to inspect.
+                    Create a .norun file in the data directory to block RUN. This file does not stop an already running machine.
+                    To operate from the console, run DBI.Controller.Runtime.exe.
+                    Press R then type RUN to start. S to stop, A to reset faults, I for info, Q to stop and exit.
+                    Do not run two Runtimes concurrently for the same mechanism. Always maintain an independent safety circuit.
                     """, Encoding.UTF8);
                 string[] sums = Directory.EnumerateFiles(payload).Order(StringComparer.Ordinal)
                     .Select(file => $"{RuntimeInventory.HashFile(file)}  {Path.GetFileName(file)}").ToArray();
@@ -105,12 +105,12 @@ public sealed class ControllerPackageBuilder
                 ct.ThrowIfCancellationRequested();
                 if (ext == ".zip")
                 {
-                    progress?.Report("Đang nén gói chạy độc lập…");
+                    progress?.Report("Compressing standalone package…");
                     ZipFile.CreateFromDirectory(payload, pending, CompressionLevel.Optimal, false);
                 }
                 else
                 {
-                    progress?.Report("Đang tạo bộ cài bằng Inno Setup…");
+                    progress?.Report("Building installer with Inno Setup…");
                     await CompileInstallerAsync(stage.FullName, payload, name, bundle.Program.Settings.PipeName, ct).ConfigureAwait(false);
                     File.Copy(Path.Combine(stage.FullName, "ControllerSetup.exe"), pending);
                 }
@@ -139,19 +139,19 @@ public sealed class ControllerPackageBuilder
                     or "DBI.Controller.Runtime.runtimeconfig.json" or "LICENSE.txt" or "THIRD-PARTY-NOTICES.txt")) continue;
             string target = Path.Combine(payload, leaf == PanelFile ? name + "-PLC.exe" : leaf);
             if (new FileInfo(file).LinkTarget != null || !hashes.TryGetValue(leaf, out string? expected))
-                throw new InvalidDataException($"Tệp nằm ngoài danh sách SDK · {leaf}.");
+                throw new InvalidDataException($"File is not in the SDK manifest · {leaf}.");
             File.Copy(file, target);
             if (!string.Equals(expected, RuntimeInventory.HashFile(target), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Sai checksum của SDK · {leaf}.");
+                throw new InvalidDataException($"SDK checksum mismatch · {leaf}.");
         }
         if (hashes.Keys.Any(leaf => !File.Exists(Path.Combine(runtime, leaf))))
-            throw new InvalidDataException("SDK thiếu tệp trong danh sách kiểm tra.");
+            throw new InvalidDataException("SDK is missing files listed in the manifest.");
     }
 
     private static async Task CompileInstallerAsync(string stage, string payload, string name, string pipe, CancellationToken ct)
     {
         string compiler = FindCompiler() ?? throw new FileNotFoundException(
-            "Cần Inno Setup 6/7 để xuất EXE. Cài ISCC.exe hoặc khai báo DBI_ISCC.");
+            "Inno Setup 6/7 is required to export EXE. Install ISCC.exe or set DBI_ISCC.");
         void Extract(string leaf)
         {
             using var input = typeof(ControllerPackageBuilder).Assembly.GetManifestResourceStream("Packaging/" + leaf)
@@ -173,7 +173,7 @@ public sealed class ControllerPackageBuilder
             "/DBrandIcon=" + Path.Combine(stage, "app.ico"), "/DPayload=" + payload, Path.Combine(stage, "controller.iss") })
             start.ArgumentList.Add(arg);
 
-        using var process = Process.Start(start) ?? throw new IOException("Không khởi động được ISCC.");
+        using var process = Process.Start(start) ?? throw new IOException("Failed to start ISCC.");
         var output = process.StandardOutput.ReadToEndAsync(ct);
         var errors = process.StandardError.ReadToEndAsync(ct);
         try { await process.WaitForExitAsync(ct).ConfigureAwait(false); }

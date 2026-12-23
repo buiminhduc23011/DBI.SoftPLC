@@ -18,7 +18,7 @@ public static class DriverCatalog
     private static readonly IReadOnlyList<DriverDescriptor> Descriptors = new[]
     {
         new DriverDescriptor("Simulation", "Simulation", "Deterministic in-memory driver", "Sim_0", Array.Empty<DriverSetting>()),
-        new DriverDescriptor("Modbus", "Modbus TCP", "Coil, DI, HR, IR · offset từ 0", "HR:0", new[]
+        new DriverDescriptor("Modbus", "Modbus TCP", "Coil, DI, HR, IR · 0-based offset", "HR:0", new[]
         {
             new DriverSetting("ip", "IP Address", "127.0.0.1"), new DriverSetting("port", "Port", "502"),
             new DriverSetting("slaveId", "Slave ID", "1")
@@ -28,22 +28,22 @@ public static class DriverCatalog
             new DriverSetting("ip", "IP Address", ""), new DriverSetting("port", "Port", "502"),
             new DriverSetting("slaveId", "Station", "1")
         }),
-        new DriverDescriptor("Omron", "Omron PLC", "FINS TCP · CIO, WR, HR và DM", "CIO100", new[]
+        new DriverDescriptor("Omron", "Omron PLC", "FINS TCP · CIO, WR, HR, and DM", "CIO100", new[]
         {
             new DriverSetting("ip", "IP Address", ""), new DriverSetting("port", "Port", "9600")
         }),
-        new DriverDescriptor("Siemens", "Siemens S7", "S7 qua Rack/Slot · DB, M, I, Q, V", "DB1.DBX0.0", new[]
+        new DriverDescriptor("Siemens", "Siemens S7", "S7 via Rack/Slot · DB, M, I, Q, V", "DB1.DBX0.0", new[]
         {
             new DriverSetting("ip", "IP Address", ""),
             new DriverSetting("rack", "Rack", "0"), new DriverSetting("slot", "Slot", "1")
         }),
-        new DriverDescriptor("MitsubishiFX5U", "Mitsubishi FX5U", "SLMP TCP 3E binary · X/Y hệ 16 · D, W, R dùng 2 word", "D100", new[]
+        new DriverDescriptor("MitsubishiFX5U", "Mitsubishi FX5U", "SLMP TCP 3E binary · hex X/Y · 2-word D, W, R", "D100", new[]
         {
-            new DriverSetting("ip", "Địa chỉ IPv4", ""), new DriverSetting("port", "Cổng SLMP", "")
+            new DriverSetting("ip", "IPv4 Address", ""), new DriverSetting("port", "SLMP Port", "")
         }),
-        new DriverDescriptor("KeyenceKV8000", "KEYENCE KV-8000", "Host Link TCP · MR, LR, DM, EM · word thấp trước", "DM100", new[]
+        new DriverDescriptor("KeyenceKV8000", "KEYENCE KV-8000", "Host Link TCP · MR, LR, DM, EM · low word first", "DM100", new[]
         {
-            new DriverSetting("ip", "Địa chỉ IPv4", ""), new DriverSetting("port", "Cổng Host Link", "")
+            new DriverSetting("ip", "IPv4 Address", ""), new DriverSetting("port", "Host Link Port", "")
         }),
         new DriverDescriptor("FactoryIO", "Factory I/O", "Factory I/O Modbus adapter", "Input_0", new[]
         {

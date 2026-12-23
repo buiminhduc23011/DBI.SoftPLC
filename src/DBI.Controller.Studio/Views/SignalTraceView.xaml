@@ -18,16 +18,16 @@
     <DockPanel Margin="16,12">
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
             <WrapPanel DockPanel.Dock="Right">
-                <Button Style="{StaticResource AccentButton}" Content="Ghi mới" IsEnabled="{Binding CanStart}"
-                        Command="{Binding RecordCommand}" ToolTip="Bắt đầu bản ghi mới khi RUN"/>
-                <Button Style="{StaticResource FlatButton}" Content="Dừng ghi" Command="{Binding StopRecordingCommand}"
-                        IsEnabled="{Binding CanStop}" Margin="5,0,0,0" ToolTip="Dừng bản ghi. PLC tiếp tục RUN."/>
-                <Button Style="{StaticResource FlatButton}" Content="Đọc lại" Command="{Binding ReadCommand}"
-                        IsEnabled="{Binding CanRead}" ToolTip="Đọc bản ghi hiện tại trong Runtime" Margin="5,0,0,0"/>
-                <Button Style="{StaticResource FlatButton}" Content="Xuất CSV" Command="{Binding ExportCommand}"
+                <Button Style="{StaticResource AccentButton}" Content="Record" IsEnabled="{Binding CanStart}"
+                        Command="{Binding RecordCommand}" ToolTip="Start a new recording while in RUN"/>
+                <Button Style="{StaticResource FlatButton}" Content="Stop" Command="{Binding StopRecordingCommand}"
+                        IsEnabled="{Binding CanStop}" Margin="5,0,0,0" ToolTip="Stop recording. PLC continues in RUN."/>
+                <Button Style="{StaticResource FlatButton}" Content="Read" Command="{Binding ReadCommand}"
+                        IsEnabled="{Binding CanRead}" ToolTip="Read current recording from Runtime" Margin="5,0,0,0"/>
+                <Button Style="{StaticResource FlatButton}" Content="Export CSV" Command="{Binding ExportCommand}"
                         IsEnabled="{Binding CanExport}" Margin="5,0,0,0"/>
             </WrapPanel>
-            <TextBlock Text="Đồ thị tín hiệu" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"
+            <TextBlock Text="Signal Trace" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"
                        TextTrimming="CharacterEllipsis" Margin="0,0,8,0" VerticalAlignment="Center"/>
         </DockPanel>
         <TextBlock DockPanel.Dock="Top" Text="{Binding Summary}" Style="{StaticResource Caption}"
@@ -45,11 +45,11 @@
                     <StackPanel IsEnabled="{Binding CanConfigure}" Margin="0,0,5,0">
                         <DockPanel Margin="0,0,0,6">
                             <TextBlock Text="{Binding SelectionSummary}" DockPanel.Dock="Right" Style="{StaticResource Caption}" />
-                            <TextBlock Text="Tín hiệu" FontWeight="SemiBold" Style="{StaticResource LabelText}"/>
+                            <TextBlock Text="Signals" FontWeight="SemiBold" Style="{StaticResource LabelText}"/>
                         </DockPanel>
                         <DockPanel Margin="0,0,0,6">
                             <Button Content="+" Style="{StaticResource FlatButton}" DockPanel.Dock="Right" Padding="8,2" FontSize="16"
-                                    Margin="5,0,0,0" Command="{Binding AddCommand}" ToolTip="Thêm kênh"/>
+                                    Margin="5,0,0,0" Command="{Binding AddCommand}" ToolTip="Add channel"/>
                             <ComboBox ItemsSource="{Binding Available}" SelectedItem="{Binding NewTag}" MaxDropDownHeight="270"
                                       IsTextSearchEnabled="True" ToolTip="{Binding NewTag}"/>
                         </DockPanel>
@@ -58,7 +58,7 @@
                                 <DataTemplate>
                                     <DockPanel Margin="0,0,0,3">
                                         <Button Content="×" Padding="5,0" DockPanel.Dock="Right" Margin="3,0,0,0" Height="22"
-                                                Style="{StaticResource FlatButton}" ToolTip="Bỏ khỏi lần ghi mới"
+                                                Style="{StaticResource FlatButton}" ToolTip="Remove from next recording"
                                                 Command="{Binding DataContext.RemoveCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                 CommandParameter="{Binding}"/>
                                         <TextBlock Text="{Binding}" ToolTip="{Binding}" TextTrimming="CharacterEllipsis" Style="{StaticResource LabelText}"/>
@@ -67,21 +67,21 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                         <Border BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,1,0,0" Margin="0,8,0,7"/>
-                        <TextBlock Text="Kích hoạt" Style="{StaticResource LabelText}" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                        <TextBlock Text="Trigger" Style="{StaticResource LabelText}" FontWeight="SemiBold" Margin="0,0,0,5"/>
                         <ComboBox ItemsSource="{Binding Modes}" SelectedIndex="{Binding Mode}"/>
                         <StackPanel Visibility="{Binding HasTrigger, Converter={StaticResource BoolToVisibility}}">
-                            <ComboBox Margin="0,6,0,0" ItemsSource="{Binding Selected}" SelectedItem="{Binding TriggerTag}" ToolTip="Kênh kích hoạt"/>
+                            <ComboBox Margin="0,6,0,0" ItemsSource="{Binding Selected}" SelectedItem="{Binding TriggerTag}" ToolTip="Trigger channel"/>
                             <StackPanel Visibility="{Binding NumericTrigger, Converter={StaticResource BoolToVisibility}}">
-                                <TextBlock Text="Ngưỡng" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                                <TextBlock Text="Threshold" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
                                 <TextBox Style="{StaticResource Field}" Text="{Binding Threshold, UpdateSourceTrigger=PropertyChanged}"/>
                             </StackPanel>
-                            <TextBlock Text="Số mẫu trước kích hoạt" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                            <TextBlock Text="Pre-trigger samples" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
                             <TextBox Style="{StaticResource Field}" Text="{Binding PreTrigger, UpdateSourceTrigger=PropertyChanged}"/>
                         </StackPanel>
-                        <TextBlock Text="Tổng số mẫu" Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+                        <TextBlock Text="Total samples" Style="{StaticResource Caption}" Margin="0,8,0,0"/>
                         <TextBox Style="{StaticResource Field}" Text="{Binding SampleCount, UpdateSourceTrigger=PropertyChanged}"/>
                         <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" Margin="0,8,0,0"
-                                   Text="2–4.096 mẫu. Ghi mỗi vòng quét. Ghi mới thay bản trước trong Runtime."/>
+                                   Text="2–4,096 samples. Recorded every scan cycle. New recording replaces the previous one in Runtime."/>
                     </StackPanel>
                 </ScrollViewer>
             </Border>
@@ -90,10 +90,10 @@
                     BorderThickness="1" CornerRadius="5" Padding="10,8">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap"
-                               Text="Chọn điểm để giữ con trỏ · ← → chuyển chu kỳ · Esc để thả"/>
+                               Text="Click to pin cursor · ← → step cycle · Esc to release"/>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
                         <local:SignalPlot Capture="{Binding Capture}" Focusable="True" ClipToBounds="True"
-                                          Cursor="Cross" AutomationProperties.Name="Đồ thị tín hiệu theo chu kỳ"/>
+                                          Cursor="Cross" AutomationProperties.Name="Cycle signal trace"/>
                     </ScrollViewer>
                 </DockPanel>
             </Border>

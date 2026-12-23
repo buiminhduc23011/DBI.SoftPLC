@@ -10,7 +10,7 @@ namespace DBI.Controller.Studio.Core.ViewModels;
 public partial class ShellViewModel
 {
     [ObservableProperty] private bool _isBusy;
-    [ObservableProperty] private string _operation = "Sẵn sàng";
+    [ObservableProperty] private string _operation = "Ready";
     [ObservableProperty] private string? _builtRevision;
     [ObservableProperty] private string? _connectedPipe;
     private ProjectBuild? _lastBuild;
@@ -38,12 +38,12 @@ public partial class ShellViewModel
 
     public string RevisionSummary => Online switch
     {
-        null => BuiltRevision is null ? "Chưa kết nối" : $"Build {Short(BuiltRevision)}",
-        _ when !SameTarget => $"Khác kênh · {ConnectedPipe}",
-        { Revision: null } => "Runtime chưa có chương trình",
-        _ when SameRevision => $"Đồng bộ · {Short(BuiltRevision)}",
-        _ when BuiltRevision is null => "Build để đối chiếu với Runtime",
-        _ => $"Khác bản · PLC {Short(Online.Revision)}"
+        null => BuiltRevision is null ? "Disconnected" : $"Build {Short(BuiltRevision)}",
+        _ when !SameTarget => $"Different pipe · {ConnectedPipe}",
+        { Revision: null } => "No program loaded",
+        _ when SameRevision => $"In Sync · {Short(BuiltRevision)}",
+        _ when BuiltRevision is null => "Build to compare with Runtime",
+        _ => $"Out of Sync · PLC {Short(Online.Revision)}"
     };
 
     internal static string Short(string? revision) =>
@@ -88,24 +88,24 @@ public partial class ShellViewModel
     private Task CompileAsync() => RunOperationAsync("Build", async () => { await BuildCurrentAsync(); });
 
     [RelayCommand]
-    private Task ExportPackageAsync() => RunOperationAsync("Xuất ứng dụng", async () =>
+    private Task ExportPackageAsync() => RunOperationAsync("Export Package", async () =>
     {
         if (Project is null || _prompt.AskPackagePath(Project.Name) is not { } destination) return;
         if (await BuildCurrentAsync() is not { } bundle) return;
         var progress = new Progress<string>(s => { if (IsBusy) Operation = s; });
         await new ControllerPackageBuilder().ExportAsync(bundle, ControllerPackageBuilder.ResolveRuntimeDirectory(),
             destination, progress);
-        Report($"Đã xuất {Path.GetFileName(destination)} · {Short(bundle.Revision)}");
-        _prompt.ShowInformation($"Đã tạo {destination}\n\nBản {Short(bundle.Revision)} · Khởi tạo ở STOP.",
-            "Xuất ứng dụng thành công");
+        Report($"Exported {Path.GetFileName(destination)} · {Short(bundle.Revision)}");
+        _prompt.ShowInformation($"Created {destination}\n\nRevision {Short(bundle.Revision)} · Starts in STOP.",
+            "Export Succeeded");
     });
 
     [RelayCommand]
-    private Task ConnectAsync() => RunOperationAsync("Kết nối", async () =>
+    private Task ConnectAsync() => RunOperationAsync("Connect", async () =>
     {
         if (Project is null) return;
         await ConnectTargetAsync(Project);
-        Report($"Đã kết nối {ConnectedPipe} · {Online?.State}");
+        Report($"Connected to {ConnectedPipe} · {Online?.State}");
     });
 
     private async Task ConnectTargetAsync(DbiProject project)
@@ -114,68 +114,68 @@ public partial class ShellViewModel
         if (Runtime.State != RuntimeClientState.Disconnected)
         {
             if (SameTarget) return;
-            throw new InvalidOperationException("Hãy ngắt kết nối kênh hiện tại trước khi đổi đích.");
+            throw new InvalidOperationException("Disconnect from the current pipe before switching targets.");
         }
-        Operation = $"Đang kết nối {target.PipeName}…";
+        Operation = $"Connecting to {target.PipeName}…";
         if (Runtime is not FakeRuntimeClient)
         {
             var launch = await _launcher.EnsureRunningAsync(target);
-            if (!launch.CanConnect) throw new InvalidOperationException(launch.Message ?? "Không thể mở Runtime.");
+            if (!launch.CanConnect) throw new InvalidOperationException(launch.Message ?? "Unable to start Runtime.");
         }
         if (!await Runtime.ConnectAsync(target))
-            throw new InvalidOperationException($"Không kết nối được {target.PipeName}. Kiểm tra phiên bản và phiên Studio khác.");
+            throw new InvalidOperationException($"Cannot connect to {target.PipeName}. Check version compatibility and other Studio sessions.");
         ConnectedPipe = target.PipeName;
         RefreshCommandState();
     }
 
     [RelayCommand]
-    private Task DisconnectAsync() => RunOperationAsync("Ngắt kết nối", async () =>
+    private Task DisconnectAsync() => RunOperationAsync("Disconnect", async () =>
     {
         if (Online?.State == RuntimeState.Running &&
-            !_prompt.Confirm("Runtime vẫn tiếp tục chạy sau khi ngắt kết nối. Tiếp tục?", "Ngắt kết nối")) return;
+            !_prompt.Confirm("Runtime will keep running after disconnecting. Continue?", "Disconnect")) return;
         if (!await ConfirmCloseWithForcesAsync()) return;
         await Runtime.DisconnectAsync();
         ActiveForceCount = 0;
-        Report("Đã ngắt kết nối Studio.");
+        Report("Disconnected Studio.");
     });
 
     public bool CanCompare => CanCompile && SameTarget && Online is { Transition: null };
 
     [RelayCommand]
-    private Task CompareDeploymentAsync() => RunOperationAsync("Đối chiếu", async () =>
+    private Task CompareDeploymentAsync() => RunOperationAsync("Compare", async () =>
     {
         if (!SameTarget || Project == null || await BuildCurrentAsync() is not { } bundle) return;
-        var current = Online ?? throw new InvalidOperationException("Mất kết nối trước khi đối chiếu.");
+        var current = Online ?? throw new InvalidOperationException("Lost connection before comparing.");
         var comparison = await CompareCurrentAsync(current, bundle, null);
         using var review = new DeploymentReviewViewModel(this, comparison, _prompt);
         _prompt.ReviewDeployment(review);
-        Report(review.IsCurrent ? $"Đối chiếu · {comparison.Summary}" : "Đã kết thúc đối chiếu. Trạng thái đã thay đổi.");
+        Report(review.IsCurrent ? $"Compare · {comparison.Summary}" : "Comparison ended. Runtime state changed.");
     });
 
     private async Task<DeploymentComparison> CompareCurrentAsync(StatusResponse current, DeploymentBundle bundle, bool? start)
     {
         if (!SameTarget || current.Transition != null || ConnectedPipe is not { } pipe)
-            throw new InvalidOperationException("Chưa kết nối đúng kênh hoặc Runtime đang chuyển trạng thái.");
-        Operation = $"Đang đối chiếu với {pipe}…";
+            throw new InvalidOperationException("Not connected to the target pipe or Runtime is transitioning.");
+        Operation = $"Comparing with {pipe}…";
         var info = current.Revision == null ? null : await Runtime.GetDeploymentInfoAsync(CommandTarget.From(current));
         int warnings = _lastBuild?.Diagnostics.Count(d => d.Severity == CompileDiagnosticSeverity.Warning) ?? 0;
         var comparison = await Task.Run(() => DeploymentComparison.Create(pipe, current, info, bundle, start, warnings));
         if (!comparison.Matches(Online) || !SameTarget || BuiltRevision != bundle.Revision)
-            throw new InvalidOperationException("Phiên Runtime đã thay đổi. Hãy đối chiếu lại.");
+            throw new InvalidOperationException("Runtime session changed. Please compare again.");
         return comparison;
     }
 
     [RelayCommand] private Task DeployAsync() => DeployCurrentAsync(start: false);
     [RelayCommand] private Task DeployAndRunAsync() => DeployCurrentAsync(start: true);
 
-    private Task DeployCurrentAsync(bool start) => RunOperationAsync("Nạp chương trình", async () =>
+    private Task DeployCurrentAsync(bool start) => RunOperationAsync("Deploy", async () =>
     {
         var sequence = _stopSequence;
         if (Project is not { } project || await BuildCurrentAsync() is not { } bundle) return;
         await ConnectTargetAsync(project);
-        var current = Online ?? throw new InvalidOperationException("Mất kết nối trước khi nạp.");
+        var current = Online ?? throw new InvalidOperationException("Lost connection before deploying.");
         if (current.State == RuntimeState.Faulted || current.Transition != null || (start && current.Maintenance))
-            throw new InvalidOperationException("Kiểm tra Fault và khóa bảo trì trước khi tiếp tục.");
+            throw new InvalidOperationException("Clear Fault state and maintenance lock before continuing.");
         var program = bundle.Program;
         var settings = program.Settings!;
         var comparison = await CompareCurrentAsync(current, bundle, start);
@@ -183,15 +183,15 @@ public partial class ShellViewModel
         if (!_prompt.ReviewDeployment(review)) return;
         if (sequence != _stopSequence || !review.CanApply || Project != project || Editors.HasUnsavedChanges || project.IsDirty ||
             BuiltRevision != bundle.Revision)
-            throw new InvalidOperationException("Dự án hoặc trạng thái máy vừa thay đổi. Hãy kiểm tra và nạp lại.");
+            throw new InvalidOperationException("Project or machine state changed. Review and deploy again.");
         RequireCurrentBuild(project);
-        Operation = $"Đang nạp bản {Short(bundle.Revision)}…";
+        Operation = $"Deploying revision {Short(bundle.Revision)}…";
         var result = await Runtime.DeployProjectAsync(program with { StartAfterDeploy = start }, target: CommandTarget.From(current));
-        if (!result.Ok) throw new InvalidOperationException(result.Error ?? "Runtime từ chối bản nạp.");
+        if (!result.Ok) throw new InvalidOperationException(result.Error ?? "Runtime rejected the deployment.");
         if (Online?.Revision != bundle.Revision)
-            throw new InvalidOperationException("Chưa xác nhận được bản đã nạp. Kiểm tra Runtime trước khi chạy.");
-        Report($"Đã nạp {Short(bundle.Revision)} · {Online.State}" +
-            (settings.AutoStart && Online.Retain == null ? " · Đã bật tự RUN khi khôi phục sau mất điện." : ""));
+            throw new InvalidOperationException("Could not verify deployed revision. Inspect Runtime before running.");
+        Report($"Deployed {Short(bundle.Revision)} · {Online.State}" +
+            (settings.AutoStart && Online.Retain == null ? " · Auto-RUN on power recovery is enabled." : ""));
         OpenDiagnostics();
     });
 
@@ -199,16 +199,16 @@ public partial class ShellViewModel
     private Task StartRuntimeAsync() => RunOperationAsync("RUN", async () =>
     {
         if (!SameRevision || Online is not { State: RuntimeState.Stopped, Maintenance: false, Transition: null } status) return;
-        if (!_prompt.Confirm($"Chạy {status.ProjectName} · {Short(status.Revision)} trên {ConnectedPipe}?\n" +
+        if (!_prompt.Confirm($"Start {status.ProjectName} · {Short(status.Revision)} on {ConnectedPipe}?\n" +
             (status.Retain is { } info ? (info.Warning ?? info.Description) + "\n" : "") +
-            "Kiểm tra vùng máy và các đầu ra trước khi xác nhận.", "Chuyển sang RUN")) return;
+            "Verify the machine area and outputs before confirming.", "Switch to RUN")) return;
         if (!SameRevision || status.Revision != Online?.Revision || status.RunId != Online?.RunId ||
             Online is not { State: RuntimeState.Stopped, Maintenance: false, Transition: null }) return;
         RequireCurrentBuild(Project!);
         await Runtime.StartAsync(target: CommandTarget.From(status));
         if (Online?.State != RuntimeState.Running)
-            throw new InvalidOperationException(Online?.FaultMessage ?? "Không xác nhận được RUN.");
-        Report("Đã chuyển sang RUN.");
+            throw new InvalidOperationException(Online?.FaultMessage ?? "Failed to confirm RUN state.");
+        Report("Switched to RUN.");
     });
 
     [RelayCommand]
@@ -222,10 +222,10 @@ public partial class ShellViewModel
         {
             await Runtime.StopAsync();
             if (Online?.State != RuntimeState.Stopped)
-                throw new InvalidOperationException(Online?.FaultMessage ?? "Chưa xác nhận được STOP.");
-            Report("Runtime xác nhận STOP.");
+                throw new InvalidOperationException(Online?.FaultMessage ?? "Failed to confirm STOP state.");
+            Report("Runtime confirmed STOP.");
         }
-        catch (Exception ex) { ReportError("Không xác nhận được STOP", ex); }
+        catch (Exception ex) { ReportError("Failed to confirm STOP", ex); }
         finally { _stopping = false; RefreshCommandState(); }
     }
 
@@ -233,29 +233,29 @@ public partial class ShellViewModel
     private Task ResetRuntimeAsync() => RunOperationAsync("Reset", async () =>
     {
         if (!SameTarget || Online is not { State: RuntimeState.Faulted, Transition: null } status ||
-            !_prompt.Confirm($"Xác nhận đã xử lý nguyên nhân?\n{Online.FaultMessage}\nReset sẽ đưa máy về STOP.", "Reset lỗi")) return;
+            !_prompt.Confirm($"Confirm the root cause has been resolved?\n{Online.FaultMessage}\nReset will return the PLC to STOP.", "Reset Fault")) return;
         await Runtime.ResetAsync(target: CommandTarget.From(status));
         Report($"Reset · {Online?.State}");
     });
 
     [RelayCommand]
-    private Task RollbackAsync() => RunOperationAsync("Khôi phục", async () =>
+    private Task RollbackAsync() => RunOperationAsync("Rollback", async () =>
     {
         if (!SameTarget || Online is not { CanRollback: true, Transition: null, State: RuntimeState.Stopped or RuntimeState.NoProgram } status) return;
-        if (!_prompt.Confirm($"Khôi phục bản liền trước trên {ConnectedPipe} ở STOP?\n" +
-            $"Bản hiện tại  {Online.ProjectName} · {Short(Online.Revision)}\n" +
-            "Bản khôi phục sẽ khởi tạo lại mọi tag, kể cả RETAIN.", "Khôi phục chương trình")) return;
+        if (!_prompt.Confirm($"Roll back to the previous revision on {ConnectedPipe} in STOP?\n" +
+            $"Current revision  {Online.ProjectName} · {Short(Online.Revision)}\n" +
+            "Rollback reinitializes all tags, including RETAIN.", "Rollback Program")) return;
         await Runtime.RollbackAsync(target: CommandTarget.From(status));
-        Report($"Đã khôi phục {Online?.ProjectName} · {Short(Online?.Revision)} · STOP");
+        Report($"Rolled back to {Online?.ProjectName} · {Short(Online?.Revision)} · STOP");
     });
 
     [RelayCommand]
-    private Task ShutdownRuntimeAsync() => RunOperationAsync("Thoát Runtime", async () =>
+    private Task ShutdownRuntimeAsync() => RunOperationAsync("Exit Runtime", async () =>
     {
         if (Online is not { State: RuntimeState.Stopped or RuntimeState.NoProgram, Transition: null } status ||
-            !_prompt.Confirm($"Thoát tiến trình Runtime trên {ConnectedPipe}?", "Thoát Runtime")) return;
+            !_prompt.Confirm($"Exit the Runtime process on {ConnectedPipe}?", "Exit Runtime")) return;
         await Runtime.ShutdownAsync(target: CommandTarget.From(status));
-        Report("Đã yêu cầu Runtime thoát.");
+        Report("Requested Runtime shutdown.");
     });
 
     private async Task<DeploymentBundle?> BuildCurrentAsync()
@@ -264,13 +264,13 @@ public partial class ShellViewModel
         ResetBuildState();
         Inspector.ClearInformationCommand.Execute(null);
         Inspector.SelectedTabIndex = 1;
-        Operation = $"Đang build {project.Name}…";
+        Operation = $"Building {project.Name}…";
         await SaveProjectAsync();
         var result = await new ProjectBuildService(_compiler, _generator).BuildAsync(project);
         Inspector.LogInformation(result.Issues);
         if (result.Bundle is not { } bundle)
         {
-            Operation = "Build thất bại · Xem Thông tin";
+            Operation = "Build failed · See Information";
             if (result.Diagnostics.Count == 0 && result.Issues.Count == 0) Inspector.LogInformation(Operation, IssueSeverity.Error);
             foreach (var diagnostic in result.Diagnostics.OrderBy(d => d.Severity == CompileDiagnosticSeverity.Error))
                 Inspector.LogBuildDiagnostic(diagnostic);
@@ -279,14 +279,14 @@ public partial class ShellViewModel
         }
         foreach (var diagnostic in result.Diagnostics) Inspector.LogBuildDiagnostic(diagnostic);
         if (Project != project || project.IsDirty || Editors.HasUnsavedChanges)
-            throw new InvalidOperationException("Có thay đổi trong khi build. Hãy lưu và build lại.");
+            throw new InvalidOperationException("Changes occurred during build. Save and build again.");
         _projects.RequireUnchangedProject();
         _lastBuild = result;
         BuiltRevision = bundle.Revision;
         int warnings = result.Diagnostics.Count(d => d.Severity == CompileDiagnosticSeverity.Warning);
         if (warnings > 0) Inspector.IsVisible = true;
-        Report($"Build {Short(bundle.Revision)} · {project.Blocks.Count} khối · {bundle.Program.TagRoutes.Count} tag" +
-            (warnings == 0 ? "" : $" · {warnings} cảnh báo"));
+        Report($"Build {Short(bundle.Revision)} · {project.Blocks.Count} block(s) · {bundle.Program.TagRoutes.Count} tag(s)" +
+            (warnings == 0 ? "" : $" · {warnings} warning(s)"));
         return bundle;
     }
 
@@ -299,7 +299,7 @@ public partial class ShellViewModel
         catch (Exception ex) { ReportError(title, ex); }
         finally
         {
-            if (Operation == title || Operation.EndsWith('…')) Operation = "Sẵn sàng";
+            if (Operation == title || Operation.EndsWith('…')) Operation = "Ready";
             IsBusy = false;
         }
     }
@@ -322,7 +322,7 @@ public partial class ShellViewModel
     {
         if (_lastBuild?.MatchesDisk(project) == true && !_projects.HasExternalChanges) return;
         ResetBuildState();
-        throw new IOException("Mã nguồn hoặc .dbiproj đã thay đổi. Hãy kiểm tra và build lại.");
+        throw new IOException("Source files or .dbiproj changed. Review and build again.");
     }
 
     private void ResetBuildState()

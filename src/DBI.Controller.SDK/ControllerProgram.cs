@@ -16,12 +16,12 @@ public abstract class ControllerProgram : IControllerProgramContract
     /// Cổng I/O có kiểu dữ liệu sinh từ bảng tag, ví dụ <c>IO.StartButton</c>.
     /// </summary>
     public IOContainer IO => _io ?? throw new InvalidOperationException(
-        "Chương trình chưa được khởi tạo với Memory Image từ Runtime.");
+        "Program has not been initialized with a Memory Image from Runtime.");
 
     /// <summary>
     /// Alias tương thích ngược của <see cref="IO"/>.
     /// </summary>
-    [Obsolete("Dùng IO.")]
+    [Obsolete("Use IO.")]
     public IOContainer IOStore => IO;
 
     /// <summary>

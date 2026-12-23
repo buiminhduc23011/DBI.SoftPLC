@@ -44,10 +44,10 @@ public class DeploymentComparisonTests
         Assert.Contains("192.0.2.2:502 · ID 3", output.After);
         Assert.True(output.Contains("actuATor"));
         Assert.True(output.Contains("2.2:502"));
-        Assert.Equal("Đổi", output.Action);
-        Assert.Contains("xóa 1 giá trị RETAIN", diff.Warning);
-        Assert.Contains("dừng chương trình", diff.Warning);
-        Assert.Equal("Giữ", Assert.Single(diff.Rows, row => row.Retain).Action);
+        Assert.Equal("Change", output.Action);
+        Assert.Contains("clear 1 RETAIN value(s)", diff.Warning);
+        Assert.Contains("stop the currently running program", diff.Warning);
+        Assert.Equal("Keep", Assert.Single(diff.Rows, row => row.Retain).Action);
     }
 
     [Fact]
@@ -64,13 +64,13 @@ public class DeploymentComparisonTests
         var diff = DeploymentComparison.Create("test", status, info, next, true);
         Assert.Equal(2, diff.Outputs);
         Assert.Equal(1, diff.Retained);
-        Assert.Contains(diff.Rows, row => row.Name == "Actuator" && row.Action == "Bỏ" && row.Output);
+        Assert.Contains(diff.Rows, row => row.Name == "Actuator" && row.Action == "Remove" && row.Output);
         Assert.Contains(diff.Rows, row => row.Name == "Counter" && row.Retain && row.Output && row.Changed);
         Assert.Contains(diff.Rows, row => row.Name == "Watchdog" && row.After == "50 ms × 2");
-        Assert.Contains(diff.Rows, row => row.Name == "Thời hạn I/O" && row.After == "200 ms");
-        Assert.Contains(diff.Rows, row => row.Name == "Chu kỳ" && row.After == "10 ms");
-        Assert.Contains(diff.Rows, row => row.Name == "Tự chạy lại" && row.After == "Bật");
-        Assert.Contains("kích hoạt đầu ra", diff.Warning);
+        Assert.Contains(diff.Rows, row => row.Name == "I/O Timeout" && row.After == "200 ms");
+        Assert.Contains(diff.Rows, row => row.Name == "Scan Cycle" && row.After == "10 ms");
+        Assert.Contains(diff.Rows, row => row.Name == "AutoStart" && row.After == "On");
+        Assert.Contains("energize outputs", diff.Warning);
         var csv = DeploymentReviewViewModel.ToCsv(diff);
         Assert.Contains("'=SUM(1,2)", csv);
         Assert.Contains(next.Revision, csv);
@@ -89,11 +89,11 @@ public class DeploymentComparisonTests
         Assert.False(diff.IsSame);
         Assert.Equal(1, diff.Changes);
         Assert.Equal(0, diff.Outputs);
-        Assert.Contains("DLL khác", diff.Warning);
+        Assert.Contains("A different DLL", diff.Warning);
         var same = DeploymentComparison.Create("test", status, info, program, false);
         Assert.True(same.IsSame);
         Assert.Equal(0, same.Changes);
-        Assert.Contains("kể cả khi nạp cùng phiên bản", same.Warning);
+        Assert.Contains("even for the same revision", same.Warning);
         Assert.False(same.Matches(status with { ForceCount = 1 }));
         Assert.False(same.Matches(status with { Maintenance = true }));
         Assert.False(same.Matches(status with { State = RuntimeState.Stopped }));

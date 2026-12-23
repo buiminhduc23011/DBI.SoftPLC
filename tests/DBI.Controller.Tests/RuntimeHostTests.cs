@@ -79,7 +79,7 @@ public class RuntimeHostTests
         Assert.Equal(RuntimeState.NoProgram, host.State);
 
         var ex = Assert.Throws<InvalidOperationException>(() => host.Start());
-        Assert.Contains("chương trình", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("program", ex.Message, StringComparison.OrdinalIgnoreCase);
 
         await Task.CompletedTask;
     }

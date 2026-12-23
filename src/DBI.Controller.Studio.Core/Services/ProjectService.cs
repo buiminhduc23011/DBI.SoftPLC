@@ -56,19 +56,19 @@ public partial class ProjectService
     public void RequireUnchangedProject()
     {
         if (HasExternalChanges)
-            throw new IOException("Tệp .dbiproj đã thay đổi bên ngoài Studio. Hãy giữ lại phần đang sửa rồi mở lại dự án.");
+            throw new IOException("The .dbiproj file was modified outside Studio. Save your pending work and reopen the project.");
     }
 
     internal static string Snapshot(DbiProject project)
     {
         string json = JsonSerializer.Serialize(project, JsonOptions);
         if (System.Text.Encoding.UTF8.GetByteCount(json) > MaxProjectBytes)
-            throw new IOException("Tệp dự án vượt quá 16 MiB.");
+            throw new IOException("Project file exceeds 16 MiB.");
         return json;
     }
 
     internal static DbiProject FromSnapshot(string json) =>
-        JsonSerializer.Deserialize<DbiProject>(json, JsonOptions) ?? throw new InvalidDataException("Thiếu dữ liệu dự án.");
+        JsonSerializer.Deserialize<DbiProject>(json, JsonOptions) ?? throw new InvalidDataException("Project data is missing.");
 
     internal void CheckDirty()
     {
@@ -99,24 +99,24 @@ public partial class ProjectService
     public ProjectLoadResult CreateNew(string directory, string name)
     {
         if (string.IsNullOrWhiteSpace(name))
-            return ProjectLoadResult.Failed("Tên project không được để trống.");
+            return ProjectLoadResult.Failed("Project name cannot be empty.");
 
         if (name.Length > 120 || name != name.Trim() || name.EndsWith('.') || IsReservedFile(name) ||
             name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            return ProjectLoadResult.Failed($"Tên project '{name}' chứa ký tự không dùng được cho tên tệp.");
+            return ProjectLoadResult.Failed($"Project name '{name}' contains invalid filename characters.");
 
         directory = Path.GetFullPath(directory);
         string projectPath = Path.Combine(directory, name + ProjectFileExtension);
         if (File.Exists(Path.Combine(directory, BlocksFolder, "Main.cs")))
-            return ProjectLoadResult.Failed("Thư mục đã có Blocks/Main.cs. Hãy chọn thư mục khác.");
+            return ProjectLoadResult.Failed("Folder already contains Blocks/Main.cs. Choose a different folder.");
 
         if (File.Exists(projectPath))
-            return ProjectLoadResult.Failed($"Đã có project tại '{projectPath}'.");
+            return ProjectLoadResult.Failed($"A project already exists at '{projectPath}'.");
 
         if (new FileInfo(projectPath).LinkTarget != null ||
             new[] { BlocksFolder, GeneratedFolder, StudioFolder }.Any(folder =>
                 new DirectoryInfo(Path.Combine(directory, folder)).LinkTarget != null))
-            return ProjectLoadResult.Failed("Không tạo dự án trong thư mục con liên kết.");
+            return ProjectLoadResult.Failed("Cannot create a project inside a symbolic-linked subfolder.");
         Directory.CreateDirectory(Path.Combine(directory, BlocksFolder));
         Directory.CreateDirectory(Path.Combine(directory, GeneratedFolder));
 
@@ -131,7 +131,7 @@ public partial class ProjectService
                     Name = "Main",
                     Kind = BlockKind.Main,
                     FileName = $"{BlocksFolder}/Main.cs",
-                    Comment = "Khối chính — Runtime gọi mỗi chu kỳ quét"
+                    Comment = "Main block — invoked by Runtime every scan cycle"
                 }
             },
             TagTables = { new TagTable() }
@@ -156,12 +156,12 @@ public partial class ProjectService
     public ProjectLoadResult Open(string projectFilePath, bool remember = true)
     {
         if (!File.Exists(projectFilePath))
-            return ProjectLoadResult.Failed($"Không tìm thấy tệp project: '{projectFilePath}'.");
+            return ProjectLoadResult.Failed($"Project file not found: '{projectFilePath}'.");
 
         var file = new FileInfo(projectFilePath);
         if (file.Length > MaxProjectBytes || file.LinkTarget != null ||
             !file.Extension.Equals(ProjectFileExtension, StringComparison.OrdinalIgnoreCase))
-            return ProjectLoadResult.Failed("Tệp dự án phải là .dbiproj không liên kết và không quá 16 MiB.");
+            return ProjectLoadResult.Failed("Project file must be a regular .dbiproj file no larger than 16 MiB.");
         string json = File.ReadAllText(file.FullName);
         DbiProject? project;
         try
@@ -171,16 +171,16 @@ public partial class ProjectService
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("schemaVersion", out _) ||
                 !root.TryGetProperty("blocks", out _) || !root.TryGetProperty("name", out _))
-                return ProjectLoadResult.Failed("Đây không phải dự án DBI.SoftPLC. Kiểm tra định dạng .dbiproj và các khối C#.");
+                return ProjectLoadResult.Failed("This is not a DBI.SoftPLC project. Check the .dbiproj format and C# blocks.");
             project = JsonSerializer.Deserialize<DbiProject>(json, JsonOptions);
         }
         catch (JsonException ex)
         {
-            return ProjectLoadResult.Failed($"Tệp project hỏng, không đọc được JSON: {ex.Message}");
+            return ProjectLoadResult.Failed($"Corrupted project file; failed to parse JSON: {ex.Message}");
         }
 
         if (project is null)
-            return ProjectLoadResult.Failed("Tệp project rỗng.");
+            return ProjectLoadResult.Failed("Project file is empty.");
 
         var schemaIssue = CheckSchemaVersion(project.SchemaVersion);
         if (schemaIssue is not null)
@@ -199,13 +199,13 @@ public partial class ProjectService
             project.WatchTables.Any(t => t?.Name == null || t.TagNames is null || t.TagNames.Any(string.IsNullOrWhiteSpace)) ||
             project.Blocks.Any(b => b?.Name is null || !Enum.IsDefined(b.Kind) ||
                 !TryResolveBlock(project, b.FileName, out var path) || File.Exists(path) && new FileInfo(path).Length > MaxSourceBytes))
-            return ProjectLoadResult.Failed("Cấu trúc dự án không hợp lệ. Kiểm tra danh sách thiết bị, tag và tệp Blocks/*.cs.");
+            return ProjectLoadResult.Failed("Invalid project structure. Check device list, tags, and Blocks/*.cs files.");
         foreach (var device in project.Devices)
             device.Settings = new(device.Settings, StringComparer.OrdinalIgnoreCase);
         foreach (var name in new[] { BlocksFolder, GeneratedFolder, StudioFolder })
         {
             var output = new DirectoryInfo(Path.Combine(project.ProjectDirectory, name));
-            if (output.LinkTarget is not null) return ProjectLoadResult.Failed($"Thư mục '{name}' không được là liên kết.");
+            if (output.LinkTarget is not null) return ProjectLoadResult.Failed($"Folder '{name}' must not be a symbolic link.");
         }
 
         var issues = new List<ValidationIssue>();
@@ -228,7 +228,7 @@ public partial class ProjectService
         if (!TryParseMajor(schemaVersion, out int fileMajor))
         {
             return new ValidationIssue(IssueSeverity.Error,
-                $"Không đọc được schemaVersion '{schemaVersion}'. Tệp có thể đã hỏng.");
+                $"Unable to parse schemaVersion '{schemaVersion}'. The file may be corrupted.");
         }
 
         TryParseMajor(DbiProject.CurrentSchemaVersion, out int studioMajor);
@@ -236,8 +236,8 @@ public partial class ProjectService
         if (fileMajor > studioMajor)
         {
             return new ValidationIssue(IssueSeverity.Error,
-                $"Project dùng schema {schemaVersion}, Studio này chỉ hỗ trợ tới " +
-                $"{DbiProject.CurrentSchemaVersion}. Hãy cập nhật DBI.Studio rồi mở lại.");
+                $"Project uses schema {schemaVersion}, but this Studio only supports up to " +
+                $"{DbiProject.CurrentSchemaVersion}. Please update DBI.Studio and reopen.");
         }
 
         return null;
@@ -283,8 +283,8 @@ public partial class ProjectService
             if (!File.Exists(full))
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Warning,
-                    $"Khối '{block.Name}' khai báo tệp '{block.FileName}' nhưng tệp không tồn tại. " +
-                    "Hãy xoá khối khỏi project, hoặc tạo lại từ mẫu.", block.Name));
+                    $"Block '{block.Name}' references '{block.FileName}', which does not exist. " +
+                    "Remove the block from the project or recreate it from a template.", block.Name));
             }
         }
 
@@ -296,8 +296,8 @@ public partial class ProjectService
                 if (declared.Contains(Path.GetFullPath(file))) continue;
 
                 issues.Add(new ValidationIssue(IssueSeverity.Warning,
-                    $"Tệp '{BlocksFolder}/{Path.GetFileName(file)}' có trong thư mục nhưng chưa khai " +
-                    "trong project. Thêm vào project?", Path.GetFileNameWithoutExtension(file)));
+                    $"File '{BlocksFolder}/{Path.GetFileName(file)}' exists in the folder but is not declared " +
+                    "in the project. Add it to the project?", Path.GetFileNameWithoutExtension(file)));
             }
         }
 
@@ -310,7 +310,7 @@ public partial class ProjectService
     public void Save()
     {
         if (Current is null)
-            throw new InvalidOperationException("Chưa mở project nào.");
+            throw new InvalidOperationException("No project is open.");
 
         WriteProjectFile(Current);
         Current.IsDirty = false;
@@ -324,17 +324,17 @@ public partial class ProjectService
     public void SaveAs(string newProjectFilePath)
     {
         if (Current is null)
-            throw new InvalidOperationException("Chưa mở project nào.");
+            throw new InvalidOperationException("No project is open.");
 
         string newRoot = Path.GetDirectoryName(Path.GetFullPath(newProjectFilePath))
-            ?? throw new ArgumentException("Đường dẫn không hợp lệ.", nameof(newProjectFilePath));
+            ?? throw new ArgumentException("Invalid path.", nameof(newProjectFilePath));
 
         string oldRoot = Current.ProjectDirectory;
 
         if (!Path.GetExtension(newProjectFilePath).Equals(ProjectFileExtension, StringComparison.OrdinalIgnoreCase)
             || File.Exists(newProjectFilePath) || File.Exists(Path.Combine(newRoot, ".gitignore"))
             || new[] { BlocksFolder, GeneratedFolder }.Any(folder => Directory.Exists(Path.Combine(newRoot, folder))))
-            throw new IOException("Hãy chọn một thư mục mới cho bản sao .dbiproj.");
+            throw new IOException("Select a new folder for the copied .dbiproj project.");
         RequireUnchangedProject();
         Directory.CreateDirectory(newRoot);
 
@@ -370,7 +370,7 @@ public partial class ProjectService
     public ProjectLoadResult SetMainBlock(CodeBlock block)
     {
         if (Current is null)
-            throw new InvalidOperationException("Chưa mở project nào.");
+            throw new InvalidOperationException("No project is open.");
 
         ArgumentNullException.ThrowIfNull(block);
 
@@ -384,17 +384,17 @@ public partial class ProjectService
     public CodeBlock AttachExistingBlock(string absolutePath)
     {
         if (Current is null)
-            throw new InvalidOperationException("Chưa mở project nào.");
+            throw new InvalidOperationException("No project is open.");
 
         string relativePath = Path.GetRelativePath(Current.ProjectDirectory, absolutePath)
             .Replace(Path.DirectorySeparatorChar, '/');
         if (!TryResolveBlock(Current, relativePath, out _))
-            throw new InvalidOperationException("Khối phải là tệp .cs bên trong Blocks.");
+            throw new InvalidOperationException("Block must be a .cs file inside Blocks/.");
         if (!File.Exists(absolutePath) || new FileInfo(absolutePath).Length > MaxSourceBytes)
-            throw new IOException("Tệp khối không tồn tại hoặc quá lớn.");
+            throw new IOException("Block file does not exist or exceeds size limit.");
         string name = Path.GetFileNameWithoutExtension(absolutePath);
         if (Current.Blocks.Any(b => string.Equals(b.Name, name, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException("Khối đã tồn tại trong dự án.");
+            throw new InvalidOperationException("Block already exists in the project.");
 
         var block = new CodeBlock
         {
@@ -414,14 +414,14 @@ public partial class ProjectService
     public ProjectLoadResult AddTagTable(string name)
     {
         if (Current is null)
-            throw new InvalidOperationException("Chưa mở project nào.");
+            throw new InvalidOperationException("No project is open.");
 
         string candidate = name.Trim();
         if (string.IsNullOrWhiteSpace(candidate))
-            return ProjectLoadResult.Failed("Tên tag table không được để trống.");
+            return ProjectLoadResult.Failed("Tag table name cannot be empty.");
 
         if (Current.TagTables.Any(t => t.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase)))
-            return ProjectLoadResult.Failed($"Đã có tag table tên '{candidate}'.");
+            return ProjectLoadResult.Failed($"A tag table named '{candidate}' already exists.");
 
         Current.TagTables.Add(new TagTable { Name = candidate });
         Current.IsDirty = true;
@@ -431,15 +431,15 @@ public partial class ProjectService
     public ProjectLoadResult RenameTagTable(TagTable table, string newName)
     {
         if (Current is null)
-            throw new InvalidOperationException("Chưa mở project nào.");
+            throw new InvalidOperationException("No project is open.");
 
         string candidate = newName.Trim();
         if (string.IsNullOrWhiteSpace(candidate))
-            return ProjectLoadResult.Failed("Tên tag table không được để trống.");
+            return ProjectLoadResult.Failed("Tag table name cannot be empty.");
 
         if (Current.TagTables.Any(t => !ReferenceEquals(t, table) &&
                                        t.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase)))
-            return ProjectLoadResult.Failed($"Đã có tag table tên '{candidate}'.");
+            return ProjectLoadResult.Failed($"A tag table named '{candidate}' already exists.");
 
         table.Name = candidate;
         Current.IsDirty = true;
@@ -449,10 +449,10 @@ public partial class ProjectService
     public ProjectLoadResult DeleteTagTable(TagTable table)
     {
         if (Current is null)
-            throw new InvalidOperationException("Chưa mở project nào.");
+            throw new InvalidOperationException("No project is open.");
 
         if (string.Equals(table.Name, "Default Tag Table", StringComparison.OrdinalIgnoreCase))
-            return ProjectLoadResult.Failed("Không xoá được Default Tag Table.");
+            return ProjectLoadResult.Failed("Cannot delete the Default Tag Table.");
 
         Current.TagTables.Remove(table);
         Current.IsDirty = true;
@@ -461,11 +461,11 @@ public partial class ProjectService
 
     public ProjectLoadResult AddDevice(string name, string driverType)
     {
-        if (Current is null) throw new InvalidOperationException("Chưa mở project nào.");
+        if (Current is null) throw new InvalidOperationException("No project is open.");
         if (!ProjectValidator.IsValidCSharpIdentifier(name.Trim()))
-            return ProjectLoadResult.Failed($"Tên device '{name}' không hợp lệ.");
+            return ProjectLoadResult.Failed($"Device name '{name}' is invalid.");
         if (Current.Devices.Any(d => d.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase)))
-            return ProjectLoadResult.Failed($"Đã có device tên '{name.Trim()}'.");
+            return ProjectLoadResult.Failed($"A device named '{name.Trim()}' already exists.");
         try { Current.Devices.Add(Devices.DriverCatalog.CreateDefault(driverType, name.Trim())); }
         catch (ArgumentException ex) { return ProjectLoadResult.Failed(ex.Message); }
         Current.IsDirty = true;
@@ -474,11 +474,11 @@ public partial class ProjectService
 
     public ProjectLoadResult RenameDevice(DeviceConfig device, string newName)
     {
-        if (Current is null) throw new InvalidOperationException("Chưa mở project nào.");
+        if (Current is null) throw new InvalidOperationException("No project is open.");
         string candidate = newName.Trim();
-        if (!ProjectValidator.IsValidCSharpIdentifier(candidate)) return ProjectLoadResult.Failed($"Tên device '{candidate}' không hợp lệ.");
+        if (!ProjectValidator.IsValidCSharpIdentifier(candidate)) return ProjectLoadResult.Failed($"Device name '{candidate}' is invalid.");
         if (Current.Devices.Any(d => !ReferenceEquals(d, device) && d.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase)))
-            return ProjectLoadResult.Failed($"Đã có device tên '{candidate}'.");
+            return ProjectLoadResult.Failed($"A device named '{candidate}' already exists.");
         foreach (var tag in Current.AllTags().Where(t => t.Device.Equals(device.Name, StringComparison.OrdinalIgnoreCase))) tag.Device = candidate;
         device.Name = candidate;
         Current.IsDirty = true;
@@ -487,9 +487,9 @@ public partial class ProjectService
 
     public ProjectLoadResult DeleteDevice(DeviceConfig device)
     {
-        if (Current is null) throw new InvalidOperationException("Chưa mở project nào.");
+        if (Current is null) throw new InvalidOperationException("No project is open.");
         var usages = Current.AllTags().Where(t => t.Device.Equals(device.Name, StringComparison.OrdinalIgnoreCase)).Select(t => t.Name).ToList();
-        if (usages.Count > 0) return ProjectLoadResult.Failed($"Không thể xoá device '{device.Name}'; đang được dùng bởi: {string.Join(", ", usages)}.");
+        if (usages.Count > 0) return ProjectLoadResult.Failed($"Cannot delete device '{device.Name}'; currently used by: {string.Join(", ", usages)}.");
         Current.Devices.Remove(device);
         Current.IsDirty = true;
         return new ProjectLoadResult(Current, Array.Empty<ValidationIssue>());
@@ -499,14 +499,14 @@ public partial class ProjectService
 
     public ProjectLoadResult AddWatchTable(string name)
     {
-        if (Current is null) throw new InvalidOperationException("Chưa mở project nào.");
+        if (Current is null) throw new InvalidOperationException("No project is open.");
 
         string candidate = name.Trim();
         if (string.IsNullOrWhiteSpace(candidate))
-            return ProjectLoadResult.Failed("Tên watch table không được để trống.");
+            return ProjectLoadResult.Failed("Watch table name cannot be empty.");
 
         if (Current.WatchTables.Any(t => t.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase)))
-            return ProjectLoadResult.Failed($"Đã có watch table tên '{candidate}'.");
+            return ProjectLoadResult.Failed($"A watch table named '{candidate}' already exists.");
 
         Current.WatchTables.Add(new WatchTable { Name = candidate });
         Current.IsDirty = true;
@@ -515,15 +515,15 @@ public partial class ProjectService
 
     public ProjectLoadResult RenameWatchTable(WatchTable table, string newName)
     {
-        if (Current is null) throw new InvalidOperationException("Chưa mở project nào.");
+        if (Current is null) throw new InvalidOperationException("No project is open.");
 
         string candidate = newName.Trim();
         if (string.IsNullOrWhiteSpace(candidate))
-            return ProjectLoadResult.Failed("Tên watch table không được để trống.");
+            return ProjectLoadResult.Failed("Watch table name cannot be empty.");
 
         if (Current.WatchTables.Any(t => !ReferenceEquals(t, table) &&
                                          t.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase)))
-            return ProjectLoadResult.Failed($"Đã có watch table tên '{candidate}'.");
+            return ProjectLoadResult.Failed($"A watch table named '{candidate}' already exists.");
 
         table.Name = candidate;
         Current.IsDirty = true;
@@ -532,7 +532,7 @@ public partial class ProjectService
 
     public ProjectLoadResult DeleteWatchTable(WatchTable table)
     {
-        if (Current is null) throw new InvalidOperationException("Chưa mở project nào.");
+        if (Current is null) throw new InvalidOperationException("No project is open.");
 
         Current.WatchTables.Remove(table);
         Current.IsDirty = true;
@@ -565,7 +565,7 @@ public partial class ProjectService
     {
         string path = project.ProjectFilePath;
         string directory = Path.GetDirectoryName(Path.GetFullPath(path))
-            ?? throw new InvalidOperationException($"Đường dẫn project không hợp lệ: '{path}'.");
+            ?? throw new InvalidOperationException($"Invalid project path: '{path}'.");
 
         Directory.CreateDirectory(directory);
 
@@ -602,14 +602,14 @@ public partial class ProjectService
         {
             return new ValidationIssue(
                 IssueSeverity.Error,
-                $"Tên khối '{candidate}' không hợp lệ. Tên phải là identifier C# hợp lệ.",
+                $"Block name '{candidate}' is invalid. Name must be a valid C# identifier.",
                 candidate);
         }
 
         if (project.Blocks.Any(b => !ReferenceEquals(b, currentBlock) &&
                                     b.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase)))
         {
-            return new ValidationIssue(IssueSeverity.Error, $"Đã có khối tên '{candidate}'.", candidate);
+            return new ValidationIssue(IssueSeverity.Error, $"A block named '{candidate}' already exists.", candidate);
         }
 
         if (kind == BlockKind.Main &&
@@ -617,7 +617,7 @@ public partial class ProjectService
         {
             return new ValidationIssue(
                 IssueSeverity.Error,
-                "Project đã có khối Main. Không tạo thêm khối Main thứ hai.",
+                "Project already has a Main block. Cannot create a second Main block.",
                 candidate);
         }
 

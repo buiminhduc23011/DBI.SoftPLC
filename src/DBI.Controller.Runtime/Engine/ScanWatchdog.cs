@@ -16,13 +16,13 @@ internal readonly struct ScanWatchdog(int periodMs, int budgetMs, int sensitivit
     internal void CheckStart(long lastStart, long now)
     {
         if (now - lastStart > StartLimit)
-            throw new TimeoutException($"Watchdog · chưa bắt đầu chu kỳ mới sau {Stopwatch.GetElapsedTime(lastStart, now).TotalMilliseconds:F2} ms. "
-                + $"Giới hạn {Math.Max((long)budgetMs * sensitivity, 2L * periodMs)} ms.");
+            throw new TimeoutException($"Watchdog · next scan cycle did not start after {Stopwatch.GetElapsedTime(lastStart, now).TotalMilliseconds:F2} ms. "
+                + $"Limit: {Math.Max((long)budgetMs * sensitivity, 2L * periodMs)} ms.");
     }
 
     internal void CheckExecution(long elapsed, int priorOverBudget)
     {
         if (elapsed > ExecutionLimit || elapsed > Budget && priorOverBudget + 1 >= sensitivity)
-            throw new TimeoutException($"Watchdog · chu kỳ {1000d * elapsed / Stopwatch.Frequency:F2} ms vượt ngưỡng {budgetMs} ms, độ nhạy {sensitivity}.");
+            throw new TimeoutException($"Watchdog · scan cycle {1000d * elapsed / Stopwatch.Frequency:F2} ms exceeded budget {budgetMs} ms (sensitivity {sensitivity}).");
     }
 }

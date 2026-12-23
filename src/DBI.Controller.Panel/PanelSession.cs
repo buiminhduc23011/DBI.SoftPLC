@@ -28,7 +28,7 @@ internal sealed class PanelSession(DeploymentBundle bundle, string pipe, string?
         {
             if (launch && !HasRuntime())
             {
-                if (!File.Exists(runtime)) throw new FileNotFoundException("Thiếu DBI.Controller.Runtime.exe. Kiểm tra bộ cài.");
+                if (!File.Exists(runtime)) throw new FileNotFoundException("Missing DBI.Controller.Runtime.exe. Check the installation.");
                 // Giữ nguyên quyền kết nối lại để quan sát và STOP khi Runtime đã chạy.
                 var ct = _closed.Token;
                 await Task.Run(() => RuntimeInventory.VerifyForLaunch(directory, bundle.Revision, ct), ct);
@@ -46,7 +46,7 @@ internal sealed class PanelSession(DeploymentBundle bundle, string pipe, string?
                     start.ArgumentList.Add(dataDirectory);
                 }
                 if (noAutoStart) start.ArgumentList.Add("--no-autostart");
-                started = Process.Start(start) ?? throw new IOException("Không khởi động được Runtime.");
+                started = Process.Start(start) ?? throw new IOException("Failed to start Runtime.");
                 StartedProcessId = started.Id;
             }
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
@@ -61,7 +61,7 @@ internal sealed class PanelSession(DeploymentBundle bundle, string pipe, string?
                         new HandshakeRequest("DBI.Panel", ProtocolConstants.ProtocolVersion)), deadline.Token);
                     var hello = ProtocolJson.Deserialize<HandshakeResponse>(response.PayloadJson);
                     if (!response.Ok || hello?.ProtocolVersion != ProtocolConstants.ProtocolVersion)
-                        throw new InvalidOperationException(response.Error ?? "Phiên bản Runtime không phù hợp.");
+                        throw new InvalidOperationException(response.Error ?? "Incompatible Runtime version.");
                     _connection = channel;
                     break;
                 }
@@ -78,7 +78,7 @@ internal sealed class PanelSession(DeploymentBundle bundle, string pipe, string?
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or UnauthorizedAccessException)
         {
-            throw new IOException($"Không kết nối được {pipe}. Kiểm tra Runtime cùng tài khoản, đúng gói và kênh chưa bị chiếm.", ex);
+            throw new IOException($"Cannot connect to {pipe}. Check that Runtime runs under the same user account, matches the package, and the pipe is not in use.", ex);
         }
         finally { started?.Dispose(); }
     }
@@ -93,7 +93,7 @@ internal sealed class PanelSession(DeploymentBundle bundle, string pipe, string?
     public async Task<PanelSnapshot> QueryAsync(PanelRequest query)
     {
         var reply = await SendAsync(CommandType.GetPanelSnapshot, query);
-        return ProtocolJson.Deserialize<PanelSnapshot>(reply.PayloadJson) ?? throw new IOException("Thiếu trạng thái Runtime.");
+        return ProtocolJson.Deserialize<PanelSnapshot>(reply.PayloadJson) ?? throw new IOException("Missing Runtime status.");
     }
 
     public Task CommandAsync(CommandType type, PanelAction? action) => SendAsync(type, action);
@@ -104,12 +104,12 @@ internal sealed class PanelSession(DeploymentBundle bundle, string pipe, string?
     private async Task<IpcResponse> SendAsync(CommandType type, object? payload, CommandTarget? target = null)
     {
         var channel = _connection;
-        if (channel is not { IsConnected: true }) throw new IOException("Mất kết nối Runtime.");
+        if (channel is not { IsConnected: true }) throw new IOException("Runtime connection lost.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(type == CommandType.GetPanelSnapshot ? 3 : 40));
         var reply = await channel.SendAsync(NewRequest(type, payload) with { Target = target }, timeout.Token);
-        if (channel != _connection) throw new IOException("Phiên vận hành đã thay đổi.");
-        if (!reply.Ok) throw new InvalidOperationException(reply.Error ?? "Runtime từ chối yêu cầu.");
+        if (channel != _connection) throw new IOException("Operator session changed.");
+        if (!reply.Ok) throw new InvalidOperationException(reply.Error ?? "Runtime rejected the request.");
         return reply;
     }
 
