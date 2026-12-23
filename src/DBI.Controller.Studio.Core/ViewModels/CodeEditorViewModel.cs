@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using DBI.Controller.Studio.Core.Models;
 using DBI.Controller.Studio.Core.Services;
+using DBI.Controller.Studio.Core.Services.CodeAnalysis;
 
 namespace DBI.Controller.Studio.Core.ViewModels;
 
@@ -12,18 +13,35 @@ namespace DBI.Controller.Studio.Core.ViewModels;
 /// các phiên nên AvalonDock khôi phục lại đúng tab đang mở, và không đụng nhau khi hai khối
 /// trùng tên ở thư mục khác.
 /// </remarks>
-public partial class CodeEditorViewModel : DocumentViewModelBase
+public partial class CodeEditorViewModel : DocumentViewModelBase, IDisposable
 {
     private string _absolutePath;
     private string _savedText;
+    private bool _exists;
 
     public CodeEditorViewModel(CodeBlock block, string absolutePath, string text)
         : base(ContentIdFor(block), block.Name)
     {
         Block = block;
         _absolutePath = absolutePath;
+        _exists = File.Exists(absolutePath);
         _savedText = text;
         _text = text;
+
+        // Khi vừa tạo hoặc mở lại khối mẫu chưa sửa, con trỏ ở cuối chú thích
+        // trong Execute. Toolbox có thể chèn lệnh đầu tiên ngay dưới chú thích.
+        if (block.Kind is BlockKind.Main or BlockKind.FunctionBlock &&
+            text.ReplaceLineEndings("\n") == BlockTemplates.For(block.Kind, block.Name).ReplaceLineEndings("\n"))
+        {
+            int comment = text.LastIndexOf("//", StringComparison.Ordinal);
+            if (block.Kind == BlockKind.Main)
+                comment = text.LastIndexOf("// IO[", StringComparison.Ordinal);
+            if (comment >= 0)
+            {
+                int end = text.IndexOfAny(['\r', '\n'], comment);
+                if (end >= 0) (_caretLine, _caretColumn) = TextPositionMath.OffsetToPosition(text, end);
+            }
+        }
     }
 
     public CodeBlock Block { get; }
@@ -51,8 +69,53 @@ public partial class CodeEditorViewModel : DocumentViewModelBase
 
     partial void OnTextChanged(string value)
     {
+        if (!IsInsertion) _selection = default;
         IsDirty = !string.Equals(value, _savedText, StringComparison.Ordinal);
         Overlay?.UpdateSource(value); // overlay phân tích lại khi file đổi (Task 13.2)
+    }
+
+    public int PendingSelectionLength { get; private set; }
+    public bool IsInsertion { get; private set; }
+    private (int Start, int Length) _selection;
+    public (int Start, int Length) Selection => _selection;
+    public void UpdateSelection(int start, int length) => _selection = (start, length);
+
+    public string? InsertTagReference(string name, out string message)
+    {
+        int offset = TextPositionMath.PositionToOffset(Text, CaretLine, CaretColumn);
+        var target = IoReferences.AtCaret(Text, offset);
+        if (target == null)
+        {
+            message = "Hàm có nhiều tham số IOContainer. Hãy nhập tên tham số và tên tag trực tiếp.";
+            return null;
+        }
+        string reference = $"{target}.{IoCodeGenerator.SanitizePropertyName(name)}";
+        InsertAtCaret(reference);
+        message = $"Đã chèn {reference} vào '{Title}'.";
+        return reference;
+    }
+
+    public bool TryInsertInstruction(TaskCardItem card, out string message)
+    {
+        int offset = TextPositionMath.PositionToOffset(Text, CaretLine, CaretColumn);
+        if (!InstructionInsertion.TryCreate(Text, offset, card, out var edit, out message) || edit == null)
+            return false;
+        ApplyInsertion(edit.Source, edit.Selection, "false".Length);
+        message = $"Đã chèn {card.Code} · {edit.Instance}. Thay false bằng tín hiệu hoặc điều kiện, dùng {edit.Instance}." +
+            (card.Code == "CTUD" ? "QU và QD để đọc trạng thái." : "Q để đọc trạng thái.");
+        return true;
+    }
+
+    private void ApplyInsertion(string source, int offset, int length)
+    {
+        SetPendingCaretOffset(offset);
+        PendingSelectionLength = length;
+        FocusAtCaret = true;
+        IsInsertion = true;
+        _selection = (offset, length);
+        try { Text = source; }
+        finally { IsInsertion = false; }
+        (CaretLine, CaretColumn) = TextPositionMath.OffsetToPosition(Text, offset + length);
     }
 
     /// <summary>
@@ -64,19 +127,28 @@ public partial class CodeEditorViewModel : DocumentViewModelBase
         if (string.IsNullOrEmpty(snippet)) return;
 
         int start = TextPositionMath.PositionToOffset(Text, CaretLine, CaretColumn);
-        int end = start + snippet.Length;
-
-        SetPendingCaretOffset(end);
-        Text = Text.Insert(start, snippet);
-
-        // Cập nhật luôn trên VM để ai đọc CaretLine/Column ngay sau chèn không phải chờ editor.
-        var (line, column) = TextPositionMath.OffsetToPosition(Text, end);
-        CaretLine = line;
-        CaretColumn = column;
+        int length = 0;
+        var selected = _selection;
+        if (selected.Length > 0 && selected.Start >= 0 && selected.Start + selected.Length <= Text.Length &&
+            (start == selected.Start + selected.Length || start == selected.Start))
+            (start, length) = selected;
+        ApplyInsertion(Text.Remove(start, length).Insert(start, snippet), start + snippet.Length, 0);
     }
 
     /// <summary>Con trỏ đích chờ tầng WPF consume — consume-once, ghi đè khi chèn liên tiếp.</summary>
     private int? _pendingCaretOffset;
+    public bool FocusAtCaret { get; private set; }
+
+    public void GoTo(int line, int column)
+    {
+        int offset = TextPositionMath.PositionToOffset(Text, line, column);
+        // Không đặt caret giữa CR và LF nếu kết quả Build đã cũ.
+        if (offset > 0 && offset < Text.Length && Text[offset - 1] == '\r' && Text[offset] == '\n') offset--;
+        SetPendingCaretOffset(offset);
+        FocusAtCaret = true;
+        (CaretLine, CaretColumn) = TextPositionMath.OffsetToPosition(Text, offset);
+        PendingRefreshTicket++;
+    }
 
     /// <summary>
     /// Lấy (và xoá) offset con trỏ đích của lần chèn/reload gần nhất.
@@ -88,6 +160,8 @@ public partial class CodeEditorViewModel : DocumentViewModelBase
         {
             offset = value;
             _pendingCaretOffset = null;
+            PendingSelectionLength = 0;
+            FocusAtCaret = false;
             return true;
         }
 
@@ -95,17 +169,44 @@ public partial class CodeEditorViewModel : DocumentViewModelBase
         return false;
     }
 
-    private void SetPendingCaretOffset(int offset) => _pendingCaretOffset = offset;
+    private void SetPendingCaretOffset(int offset)
+    {
+        _pendingCaretOffset = offset;
+        _selection = default;
+        PendingSelectionLength = 0;
+        FocusAtCaret = false;
+    }
+
+    public bool WasModifiedOnDisk()
+    {
+        var file = new FileInfo(_absolutePath);
+        return file.LinkTarget != null || file.Directory?.LinkTarget != null || file.Exists != _exists ||
+            file.Exists && (file.Length > ProjectService.MaxSourceBytes || File.ReadAllText(_absolutePath) != _savedText);
+    }
+
+    public void RequireUnchanged()
+    {
+        if (WasModifiedOnDisk())
+            throw new IOException($"Tệp '{Block.FileName}' vừa thay đổi trên đĩa. Hãy sao chép phần cần giữ rồi đóng và mở lại khối.");
+    }
 
     public override async Task SaveAsync()
     {
         string? directory = Path.GetDirectoryName(_absolutePath);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
-        await File.WriteAllTextAsync(_absolutePath, Text).ConfigureAwait(false);
-
-        _savedText = Text;
-        IsDirty = false;
+        string snapshot = Text;
+        string path = _absolutePath;
+        if (System.Text.Encoding.UTF8.GetByteCount(snapshot) > ProjectService.MaxSourceBytes)
+            throw new IOException("Một tệp khối chỉ được phép tối đa 4 MiB.");
+        await Task.Run(() =>
+        {
+            RequireUnchanged();
+            Protocol.AtomicFile.WriteText(path, snapshot, overwrite: _exists);
+        });
+        _exists = true;
+        _savedText = snapshot;
+        IsDirty = Text != _savedText;
     }
 
     public void Retarget(CodeBlock block, string absolutePath)
@@ -113,8 +214,10 @@ public partial class CodeEditorViewModel : DocumentViewModelBase
         Block.Name = block.Name;
         Block.Kind = block.Kind;
         Block.FileName = block.FileName;
+        ContentId = ContentIdFor(block);
         BaseTitle = block.Name;
         _absolutePath = absolutePath;
+        _exists = File.Exists(absolutePath);
     }
 
     /// <summary>
@@ -130,11 +233,23 @@ public partial class CodeEditorViewModel : DocumentViewModelBase
     {
         if (!File.Exists(_absolutePath)) return;
 
-        _savedText = await File.ReadAllTextAsync(_absolutePath).ConfigureAwait(false);
+        LoadSavedText(await File.ReadAllTextAsync(_absolutePath));
+    }
 
+    public void LoadSavedText(string text)
+    {
+        _exists = File.Exists(_absolutePath);
+        _savedText = text;
         SetPendingCaretOffset(_savedText.Length); // caret clamp cuối văn bản cho tầng WPF
         Text = _savedText;
         IsDirty = false;
         PendingRefreshTicket++;
+    }
+
+    public void Dispose()
+    {
+        Overlay?.Dispose();
+        Overlay = null;
+        GC.SuppressFinalize(this);
     }
 }

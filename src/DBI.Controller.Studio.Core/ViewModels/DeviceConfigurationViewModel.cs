@@ -20,7 +20,7 @@ public sealed partial class DeviceRowViewModel : ObservableObject
 
     public string Name => Device.Name;
     public string DriverType => Device.DriverType;
-    public string SettingsSummary => $"{Device.Settings.Count} settings";
+    public string SettingsSummary => $"{Device.Settings.Count} tham số";
 
     [ObservableProperty] private string _statusText = "—";
     [ObservableProperty] private string _statusDetail = "";
@@ -64,18 +64,33 @@ public partial class DeviceConfigurationViewModel : DocumentViewModelBase, IDisp
     private readonly ProjectService _projects;
     private readonly IRuntimeClient _runtime;
     private readonly IUserPrompt _prompt;
+    private List<DeviceConfig> _savedDevices = [];
+
+    internal override void OnProjectSaved()
+    {
+        _savedDevices = _project.Devices.Select(d => new DeviceConfig
+        {
+            Name = d.Name, DriverType = d.DriverType, Settings = new(d.Settings, StringComparer.OrdinalIgnoreCase)
+        }).ToList();
+        IsDirty = false;
+    }
+
+    public override void DiscardChanges() => _project.Devices = _savedDevices;
+
+    public event EventHandler? DevicesChanged;
 
     public DeviceConfigurationViewModel(
         DbiProject project,
         ProjectService projects,
         IRuntimeClient runtime,
         IUserPrompt prompt)
-        : base("DeviceConfiguration", "Devices")
+        : base("DeviceConfiguration", "Thiết bị")
     {
         _project = project;
         _projects = projects;
         _runtime = runtime;
         _prompt = prompt;
+        OnProjectSaved();
 
         Refresh();
         _selectedDriver = DriverCatalogService.FirstOrDefault();
@@ -97,11 +112,16 @@ public partial class DeviceConfigurationViewModel : DocumentViewModelBase, IDisp
     partial void OnSelectedRowChanged(DeviceRowViewModel? value)
     {
         var device = value?.Device;
-        SelectedDriver = device is null ? null : DriverCatalogService.FirstOrDefault(d => d.DriverType == device.DriverType);
+        SelectedDriver = device is null ? null : Services.Devices.DriverCatalog.Find(device.DriverType);
         Settings.Clear();
         if (device is null || SelectedDriver is null) return;
+        OnPropertyChanged(nameof(SelectedDevice));
         foreach (var setting in SelectedDriver.Settings)
-            Settings.Add(new DeviceSettingViewModel(device, setting));
+        {
+            var field = new DeviceSettingViewModel(device, setting);
+            field.PropertyChanged += (_, _) => { _project.IsDirty = true; IsDirty = true; };
+            Settings.Add(field);
+        }
     }
 
     [RelayCommand]
@@ -109,7 +129,11 @@ public partial class DeviceConfigurationViewModel : DocumentViewModelBase, IDisp
     {
         var descriptor = SelectedDriver ?? DriverCatalogService.FirstOrDefault();
         if (descriptor is null || !Regex.IsMatch(NewDeviceName, "^[A-Za-z_][A-Za-z0-9_]*$") ||
-            _project.Devices.Any(d => d.Name.Equals(NewDeviceName, StringComparison.OrdinalIgnoreCase))) return;
+            _project.Devices.Any(d => d.Name.Equals(NewDeviceName, StringComparison.OrdinalIgnoreCase)))
+        {
+            _prompt.ShowError("Tên thiết bị phải duy nhất, bắt đầu bằng chữ hoặc _ và không chứa khoảng trắng.", "Thêm thiết bị");
+            return;
+        }
 
         if (_projects.AddDevice(NewDeviceName, descriptor.DriverType).Success)
         {
@@ -132,7 +156,9 @@ public partial class DeviceConfigurationViewModel : DocumentViewModelBase, IDisp
     private void DeleteSelected()
     {
         if (SelectedDevice is null) return;
-        if (_projects.DeleteDevice(SelectedDevice).Success) { Refresh(); IsDirty = true; }
+        var result = _projects.DeleteDevice(SelectedDevice);
+        if (result.Success) { Refresh(); IsDirty = true; }
+        else _prompt.ShowError(string.Join(Environment.NewLine, result.Issues.Select(i => i.Message)), "Xóa thiết bị");
     }
 
     /// <summary>
@@ -149,11 +175,15 @@ public partial class DeviceConfigurationViewModel : DocumentViewModelBase, IDisp
         try
         {
             var spec = new DeviceSpec(device.Name, device.DriverType, new Dictionary<string, string>(device.Settings));
-            var result = await _runtime.TestDeviceConnectionAsync(spec).ConfigureAwait(true);
+            if (DeviceRules.ValidateDevice(spec) is { } error) throw new InvalidDataException(error);
+            if (_runtime is not FakeRuntimeClient && _runtime.State != RuntimeClientState.Connected)
+                throw new InvalidOperationException("Hãy kết nối Runtime trước khi thử thiết bị.");
+            var result = await _runtime.TestDeviceConnectionAsync(spec);
 
-            if (result.Ok) _prompt.ShowInformation($"Kết nối tới '{device.Name}' thành công.", "Test Connection");
-            else _prompt.ShowError($"Kết nối tới '{device.Name}' thất bại:\n{result.Error}", "Test Connection");
+            if (result.Ok) _prompt.ShowInformation($"Kết nối tới '{device.Name}' thành công.", "Thử kết nối");
+            else _prompt.ShowError($"Kết nối tới '{device.Name}' thất bại:\n{result.Error}", "Thử kết nối");
         }
+        catch (Exception ex) { _prompt.ShowError(ex.Message, "Thử kết nối"); }
         finally
         {
             IsTestingConnection = false;
@@ -171,9 +201,11 @@ public partial class DeviceConfigurationViewModel : DocumentViewModelBase, IDisp
 
     public void Refresh()
     {
+        SelectedRow = null;
         Devices.Clear();
         foreach (var device in _project.Devices) Devices.Add(new DeviceRowViewModel(device));
         SelectedDriver ??= DriverCatalogService.FirstOrDefault();
+        DevicesChanged?.Invoke(this, EventArgs.Empty);
 
         // Lấy trạng thái lần cuối client biết được để bảng không trống lúc mới mở.
         _ = RefreshStatusesFromRuntimeAsync();
@@ -190,13 +222,6 @@ public partial class DeviceConfigurationViewModel : DocumentViewModelBase, IDisp
         catch { /* chưa nối được thì cứ hiện "—" */ }
     }
 
-    public override Task SaveAsync()
-    {
-        _projects.Save();
-        IsDirty = false;
-        return Task.CompletedTask;
-    }
-
     public void Dispose() => _runtime.DeviceStatesChanged -= OnDeviceStatesChanged;
 }
 
@@ -204,16 +229,17 @@ public sealed class DeviceSettingViewModel : ObservableObject
 {
     private readonly DeviceConfig _device;
     private readonly string _key;
+    private readonly string _defaultValue;
     public DeviceSettingViewModel(DeviceConfig device, DriverSetting setting)
     {
         _device = device; _key = setting.Key;
         Label = setting.Label;
-        Value = device.Settings.TryGetValue(setting.Key, out var value) ? value : setting.DefaultValue;
+        _defaultValue = setting.DefaultValue;
     }
     public string Label { get; }
     public string Value
     {
-        get => _device.Settings.TryGetValue(_key, out var value) ? value : "";
+        get => _device.Settings.TryGetValue(_key, out var value) ? value : _defaultValue;
         set { if (Value == value) return; _device.Settings[_key] = value; OnPropertyChanged(); }
     }
 }

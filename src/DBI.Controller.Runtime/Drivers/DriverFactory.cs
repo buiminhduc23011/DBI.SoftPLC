@@ -5,6 +5,8 @@ using DBI.Controller.Driver.FactoryIO;
 using DBI.Controller.Driver.Modbus;
 using DBI.Controller.Driver.Omron;
 using DBI.Controller.Driver.Simulation;
+using DBI.Controller.Driver.Siemens;
+using DBI.Controller.Driver.Registers;
 
 namespace DBI.Controller.Runtime.Drivers;
 
@@ -37,7 +39,10 @@ public class DriverFactory
     {
         Register(ModbusDriverAdapter.DriverTypeId, ModbusDriverAdapter.FromSpec, "Modbus", "ModbusTCP");
         Register(FactoryIODriver.DriverTypeId, FactoryIODriver.FromSpec, "FactoryIO", "Factory I/O");
-        Register(DeltaPlcDriverAdapter.DriverTypeId, DeltaPlcDriverAdapter.FromSpec, "Delta", "DeltaPLC");
+        Register(DeltaPlcDriverAdapter.DriverTypeId, DeltaPlcDriverAdapter.FromSpec, "Delta", "DeltaPLC", "Delta.PLC");
+        Register("DBI.Controller.Driver.MitsubishiFX5U", RegisterDriverAdapter.FromSpec, "MitsubishiFX5U");
+        Register("DBI.Controller.Driver.KeyenceKV8000", RegisterDriverAdapter.FromSpec, "KeyenceKV8000");
+        Register(SiemensDriverAdapter.DriverTypeId, SiemensDriverAdapter.FromSpec, "Siemens", "S7", "SiemensS7");
         Register(OmronPlcDriverAdapter.DriverTypeId, OmronPlcDriverAdapter.FromSpec, "Omron", "OmronFINS");
         Register("DBI.Controller.Driver.Simulation", spec => new SimulationDriver(spec.Name), "Simulation", "Sim");
     }
@@ -52,13 +57,14 @@ public class DriverFactory
             _registry[alias] = factory;
     }
 
-    public bool CanCreate(string driverType) => _registry.ContainsKey(driverType);
+    public bool CanCreate(string driverType) => _registry.ContainsKey(driverType) || _registry.ContainsKey(DeviceRules.CanonicalType(driverType));
 
     public IDriver Create(DeviceSpec spec)
     {
         ArgumentNullException.ThrowIfNull(spec);
 
-        if (!_registry.TryGetValue(spec.DriverType, out var factory))
+        if (!_registry.TryGetValue(spec.DriverType, out var factory) &&
+            !_registry.TryGetValue(DeviceRules.CanonicalType(spec.DriverType), out factory))
             throw new UnknownDriverException(spec.DriverType, _registry.Keys);
 
         return factory(spec);

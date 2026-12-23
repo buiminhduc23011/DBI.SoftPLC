@@ -1,4 +1,4 @@
-﻿using System.Reflection.Metadata;
+using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using DBI.Controller.Core.Interfaces;
 using DBI.Controller.Core.Models;
@@ -164,6 +164,7 @@ public class DriverMemoryImageTests
             typeof(Controller.Driver.FactoryIO.FactoryIODriver),
             typeof(Controller.Driver.Delta.DeltaPlcDriverAdapter),
             typeof(Controller.Driver.Omron.OmronPlcDriverAdapter),
+            typeof(Controller.Driver.Siemens.SiemensDriverAdapter),
         })
         {
             data.Add(type.Assembly.GetName().Name!, type.Assembly.Location);

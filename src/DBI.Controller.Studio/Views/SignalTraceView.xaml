@@ -1,0 +1,102 @@
+<UserControl x:Class="DBI.Controller.Studio.Views.SignalTraceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:DBI.Controller.Studio.Views"
+             Background="{DynamicResource CardBg}">
+    <UserControl.Resources>
+        <Style x:Key="Caption" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style x:Key="Field" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="Height" Value="29"/>
+            <Setter Property="Margin" Value="0,4,0,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="MaxLength" Value="18"/>
+        </Style>
+    </UserControl.Resources>
+    <DockPanel Margin="16,12">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+            <WrapPanel DockPanel.Dock="Right">
+                <Button Style="{StaticResource AccentButton}" Content="Ghi mới" IsEnabled="{Binding CanStart}"
+                        Command="{Binding RecordCommand}" ToolTip="Bắt đầu bản ghi mới khi RUN"/>
+                <Button Style="{StaticResource FlatButton}" Content="Dừng ghi" Command="{Binding StopRecordingCommand}"
+                        IsEnabled="{Binding CanStop}" Margin="5,0,0,0" ToolTip="Dừng bản ghi. PLC tiếp tục RUN."/>
+                <Button Style="{StaticResource FlatButton}" Content="Đọc lại" Command="{Binding ReadCommand}"
+                        IsEnabled="{Binding CanRead}" ToolTip="Đọc bản ghi hiện tại trong Runtime" Margin="5,0,0,0"/>
+                <Button Style="{StaticResource FlatButton}" Content="Xuất CSV" Command="{Binding ExportCommand}"
+                        IsEnabled="{Binding CanExport}" Margin="5,0,0,0"/>
+            </WrapPanel>
+            <TextBlock Text="Đồ thị tín hiệu" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"
+                       TextTrimming="CharacterEllipsis" Margin="0,0,8,0" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="{Binding Summary}" Style="{StaticResource Caption}"
+                   Foreground="{DynamicResource SignalBlue}" Margin="0,0,0,10" TextWrapping="Wrap"/>
+        <TextBlock DockPanel.Dock="Bottom" Text="{Binding Notice}" TextWrapping="Wrap" MaxHeight="62" TextTrimming="CharacterEllipsis"
+                   ToolTip="{Binding Notice}" Style="{StaticResource Caption}" Foreground="{DynamicResource WarningColor}" Margin="0,7,0,0"/>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="210" MinWidth="155"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="*" MinWidth="170"/>
+            </Grid.ColumnDefinitions>
+            <Border Background="{DynamicResource WindowBg}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="5" Padding="10">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel IsEnabled="{Binding CanConfigure}" Margin="0,0,5,0">
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock Text="{Binding SelectionSummary}" DockPanel.Dock="Right" Style="{StaticResource Caption}" />
+                            <TextBlock Text="Tín hiệu" FontWeight="SemiBold" Style="{StaticResource LabelText}"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,6">
+                            <Button Content="+" Style="{StaticResource FlatButton}" DockPanel.Dock="Right" Padding="8,2" FontSize="16"
+                                    Margin="5,0,0,0" Command="{Binding AddCommand}" ToolTip="Thêm kênh"/>
+                            <ComboBox ItemsSource="{Binding Available}" SelectedItem="{Binding NewTag}" MaxDropDownHeight="270"
+                                      IsTextSearchEnabled="True" ToolTip="{Binding NewTag}"/>
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding Selected}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="0,0,0,3">
+                                        <Button Content="×" Padding="5,0" DockPanel.Dock="Right" Margin="3,0,0,0" Height="22"
+                                                Style="{StaticResource FlatButton}" ToolTip="Bỏ khỏi lần ghi mới"
+                                                Command="{Binding DataContext.RemoveCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                CommandParameter="{Binding}"/>
+                                        <TextBlock Text="{Binding}" ToolTip="{Binding}" TextTrimming="CharacterEllipsis" Style="{StaticResource LabelText}"/>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Border BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,1,0,0" Margin="0,8,0,7"/>
+                        <TextBlock Text="Kích hoạt" Style="{StaticResource LabelText}" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                        <ComboBox ItemsSource="{Binding Modes}" SelectedIndex="{Binding Mode}"/>
+                        <StackPanel Visibility="{Binding HasTrigger, Converter={StaticResource BoolToVisibility}}">
+                            <ComboBox Margin="0,6,0,0" ItemsSource="{Binding Selected}" SelectedItem="{Binding TriggerTag}" ToolTip="Kênh kích hoạt"/>
+                            <StackPanel Visibility="{Binding NumericTrigger, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="Ngưỡng" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
+                                <TextBox Style="{StaticResource Field}" Text="{Binding Threshold, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+                            <TextBlock Text="Số mẫu trước kích hoạt" Style="{StaticResource Caption}" Margin="0,7,0,0"/>
+                            <TextBox Style="{StaticResource Field}" Text="{Binding PreTrigger, UpdateSourceTrigger=PropertyChanged}"/>
+                        </StackPanel>
+                        <TextBlock Text="Tổng số mẫu" Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding SampleCount, UpdateSourceTrigger=PropertyChanged}"/>
+                        <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="18" Margin="0,8,0,0"
+                                   Text="2–4.096 mẫu. Ghi mỗi vòng quét. Ghi mới thay bản trước trong Runtime."/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" Margin="2,0"/>
+            <Border Grid.Column="2" BorderBrush="{DynamicResource BorderColor}" Background="{DynamicResource WindowBg}"
+                    BorderThickness="1" CornerRadius="5" Padding="10,8">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap"
+                               Text="Chọn điểm để giữ con trỏ · ← → chuyển chu kỳ · Esc để thả"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
+                        <local:SignalPlot Capture="{Binding Capture}" Focusable="True" ClipToBounds="True"
+                                          Cursor="Cross" AutomationProperties.Name="Đồ thị tín hiệu theo chu kỳ"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </DockPanel>
+</UserControl>

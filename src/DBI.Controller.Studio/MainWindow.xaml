@@ -11,9 +11,10 @@
         xmlns:services="clr-namespace:DBI.Controller.Studio.Services"
         xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
         xmlns:local="clr-namespace:DBI.Controller.Studio"
-        Title="DBI.Studio - Soft PLC Engineering"
+        xmlns:views="clr-namespace:DBI.Controller.Studio.Views"
+        Title="{Binding WindowTitle}" MinWidth="960" MinHeight="640"
         Height="850" Width="1360"
-        Icon="pack://application:,,,/icon.ico"
+        Icon="/DBI.Controller.Studio;component/icon.ico"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource WindowBg}"
         Foreground="{DynamicResource TextPrimary}"
@@ -28,10 +29,17 @@
         Validation.ErrorTemplate="{x:Null}">
 
     <Window.InputBindings>
+        <KeyBinding Key="T" Modifiers="Control+Shift" Command="{Binding OpenSignalTraceCommand}" />
         <KeyBinding Key="N" Modifiers="Control" Command="{Binding NewProjectCommand}" />
         <KeyBinding Key="O" Modifiers="Control" Command="{Binding OpenProjectCommand}" />
         <KeyBinding Key="B" Modifiers="Control+Shift" Command="{Binding CompileCommand}" />
+        <KeyBinding Key="F7" Command="{Binding CompareDeploymentCommand}" />
         <KeyBinding Key="F5" Command="{Binding DeployCommand}" />
+        <KeyBinding Key="F5" Modifiers="Control" Command="{Binding DeployAndRunCommand}" />
+        <KeyBinding Key="E" Modifiers="Control+Shift" Command="{Binding ExportPackageCommand}" />
+        <KeyBinding Key="D" Modifiers="Control+Shift" Command="{Binding OpenDiagnosticsCommand}" />
+        <KeyBinding Key="F4" Modifiers="Control" Command="{Binding CloseDocumentCommand}" CommandParameter="{Binding Editors.ActiveDocument}" />
+        <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding BackupSourceCommand}" />
         <KeyBinding Key="S" Modifiers="Control" Command="{Binding SaveAllCommand}" />
         <KeyBinding Key="T" Modifiers="Control" Command="{x:Static local:MainWindow.FocusToolboxFilter}" />
     </Window.InputBindings>
@@ -46,16 +54,40 @@
         <converters:ResourceKeyToBrushConverter x:Key="BrushFromKey" />
         <converters:ThemeBrushConverter x:Key="ThemeBrush" />
         <converters:InverseBoolConverter x:Key="InverseBool" />
+        <converters:ActiveDocumentConverter x:Key="ActiveDocument" />
         <converters:EmptyStringToVisibilityConverter x:Key="EmptyStringToVisibility" />
         <converters:MappedToBrushConverter x:Key="MapGlyphBrush" />
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
 
+        <DataTemplate DataType="{x:Type vm:SignalTraceViewModel}">
+            <views:SignalTraceView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:ControllerDashboardViewModel}">
+            <views:ControllerDashboard />
+        </DataTemplate>
+        <Style x:Key="WorkBar" TargetType="Border">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Project}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="LogRow" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="4,1"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasLocation}" Value="True">
+                    <Setter Property="Cursor" Value="Hand"/>
+                    <Setter Property="ToolTip" Value="Nhấp đúp hoặc nhấn Enter để mở dòng mã"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <DataTemplate x:Key="LogEntryTemplate">
             <Border Padding="6,3" Margin="0,1" SnapsToDevicePixels="True">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="{Binding TimeText}" Style="{StaticResource MonospaceText}"
                                FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" VerticalAlignment="Top" />
@@ -68,29 +100,16 @@
                             </MultiBinding>
                         </TextBlock.Foreground>
                     </TextBlock>
+                    <Button Grid.Column="2" Content="Mở dòng" Style="{StaticResource FlatButton}" Padding="8,0" Height="23" Margin="12,0,0,0"
+                            Visibility="{Binding HasLocation, Converter={StaticResource BoolToVisibility}}" VerticalAlignment="Center"
+                            Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                            CommandParameter="{Binding}"/>
                 </Grid>
             </Border>
         </DataTemplate>
 
         <DataTemplate DataType="{x:Type vm:ProjectTreeViewModel}">
             <Grid>
-                <!-- Trạng thái khi chưa mở project -->
-                <Border Background="{DynamicResource CardBg}" Padding="16"
-                        Visibility="{Binding Roots.Count, RelativeSource={RelativeSource AncestorType=ContentPresenter}, Converter={StaticResource EmptyStringToVisibility}, FallbackValue=Collapsed}">
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                        <iconPacks:PackIconCodicons Kind="FolderLibrary" Width="44" Height="44"
-                                                   Foreground="{DynamicResource AccentColor}" HorizontalAlignment="Center" Margin="0,0,0,12" />
-                        <TextBlock Text="Chưa mở dự án" FontWeight="SemiBold" FontSize="13.5"
-                                   Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" Margin="0,0,0,6" />
-                        <TextBlock Text="Tạo mới hoặc mở dự án để bắt đầu lập trình SoftPLC" TextWrapping="Wrap"
-                                   TextAlignment="Center" Style="{StaticResource MutedText}" FontSize="12" Margin="0,0,0,14" />
-                        <Button Content="Tạo dự án mới (Ctrl+N)" Style="{StaticResource AccentButton}"
-                                Command="{Binding DataContext.NewProjectCommand, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,8" />
-                        <Button Content="Mở dự án (Ctrl+O)" Style="{StaticResource FlatButton}"
-                                Command="{Binding DataContext.OpenProjectCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
-                    </StackPanel>
-                </Border>
-
                 <!-- Cây thư mục dự án -->
                 <TreeView ItemsSource="{Binding Roots}"
                           behaviors:ProjectTreeBehaviors.SelectedNode="{Binding SelectedNode, Mode=TwoWay}"
@@ -190,44 +209,66 @@
 
         <DataTemplate DataType="{x:Type vm:InspectorViewModel}">
             <TabControl SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
-                <TabItem Header="Properties">
+                <TabItem Header="Thuộc tính">
                     <DataGrid ItemsSource="{Binding Properties}" Style="{StaticResource FlatDataGrid}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Property" Binding="{Binding Name}"
+                            <DataGridTextColumn Header="Thuộc tính" Binding="{Binding Name}"
                                                 Width="180" IsReadOnly="True" />
-                            <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="*" />
+                            <DataGridTemplateColumn Header="Giá trị" Width="*">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                                 IsReadOnly="{Binding IsReadOnly}" IsTabStop="{Binding IsEditable}"
+                                                 BorderThickness="0" Background="Transparent" Padding="6,3"
+                                                 Foreground="{DynamicResource TextPrimary}" CaretBrush="{DynamicResource TextPrimary}">
+                                            <TextBox.Style>
+                                                <Style TargetType="TextBox">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsEditable}" Value="True">
+                                                            <Setter Property="ToolTip" Value="Có thể sửa. Nhấn Ctrl+S để lưu."/>
+                                                            <Setter Property="FontStyle" Value="Italic"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBox.Style>
+                                        </TextBox>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                         </DataGrid.Columns>
                     </DataGrid>
                 </TabItem>
-                <TabItem Header="Information">
+                <TabItem Header="Thông tin">
                     <DockPanel>
                         <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderBg}" Padding="6,4"
                                 BorderThickness="0,0,0,1" BorderBrush="{DynamicResource BorderColor}">
-                            <Button Style="{StaticResource FlatButton}" HorizontalAlignment="Left"
+                            <Button Style="{StaticResource FlatButton}" HorizontalAlignment="Left" Height="22" Padding="5,0"
                                     Command="{Binding ClearInformationCommand}">
                                 <StackPanel Orientation="Horizontal">
                                     <iconPacks:PackIconCodicons Kind="Trash" Foreground="{DynamicResource TextSecondary}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="Clear log" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                    <TextBlock Text="Xóa nhật ký" Style="{StaticResource LabelText}" FontSize="12.5" />
                                 </StackPanel>
                             </Button>
                         </Border>
-                        <ListBox ItemsSource="{Binding Information}" Background="{DynamicResource CardBg}"
+                        <ListBox ItemsSource="{Binding Information}" behaviors:LogBehavior.Follow="True" Background="{DynamicResource CardBg}"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource LogRow}"
                                  BorderThickness="0" ItemTemplate="{StaticResource LogEntryTemplate}" />
                     </DockPanel>
                 </TabItem>
-                <TabItem Header="Diagnostics">
+                <TabItem Header="Chẩn đoán">
                     <DockPanel>
                         <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderBg}" Padding="6,4"
                                 BorderThickness="0,0,0,1" BorderBrush="{DynamicResource BorderColor}">
-                            <Button Style="{StaticResource FlatButton}" HorizontalAlignment="Left"
+                            <Button Style="{StaticResource FlatButton}" HorizontalAlignment="Left" Height="22" Padding="5,0"
                                     Command="{Binding ClearDiagnosticsCommand}">
                                 <StackPanel Orientation="Horizontal">
                                     <iconPacks:PackIconCodicons Kind="Trash" Foreground="{DynamicResource TextSecondary}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="Clear log" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                    <TextBlock Text="Xóa nhật ký" Style="{StaticResource LabelText}" FontSize="12.5" />
                                 </StackPanel>
                             </Button>
                         </Border>
-                        <ListBox ItemsSource="{Binding Diagnostics}" Background="{DynamicResource CardBg}"
+                        <ListBox ItemsSource="{Binding Diagnostics}" behaviors:LogBehavior.Follow="True" Background="{DynamicResource CardBg}"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource LogRow}"
                                  BorderThickness="0" ItemTemplate="{StaticResource LogEntryTemplate}" />
                     </DockPanel>
                 </TabItem>
@@ -242,7 +283,7 @@
                                  Style="{StaticResource SearchBox}"
                                  Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
                                  ToolTip="Lọc theo tên tag hoặc device" />
-                        <TextBlock Text="Search Toolbox (Ctrl+T)" Margin="10,0,0,0"
+                        <TextBlock Text="Tìm công cụ (Ctrl+T)" Margin="10,0,0,0"
                                    Style="{StaticResource MutedText}" FontSize="12.5"
                                    IsHitTestVisible="False" VerticalAlignment="Center"
                                    Visibility="{Binding FilterText, Converter={StaticResource EmptyStringToVisibility}}" />
@@ -271,13 +312,13 @@
                                             <DataTemplate DataType="{x:Type vm:TaskCardItem}">
                                                 <Button Command="{Binding DataContext.InsertInstructionCommand, RelativeSource={RelativeSource AncestorType=ItemsControl, AncestorLevel=2}}"
                                                         CommandParameter="{Binding}"
-                                                        ToolTip="Click để chèn snippet tại con trỏ"
+                                                        ToolTip="{Binding Hint}"
                                                         behaviors:SingleClickCommandBehavior.Enabled="True"
                                                         Style="{StaticResource ToolboxItemButton}">
                                                     <StackPanel Orientation="Horizontal">
                                                         <iconPacks:PackIconCodicons Kind="SymbolMethod" Foreground="{DynamicResource SuccessColor}"
                                                                                    Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                                        <TextBlock Text="{Binding Name}" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                                        <TextBlock Text="{Binding Caption}" Style="{StaticResource LabelText}" FontSize="12.5" />
                                                     </StackPanel>
                                                 </Button>
                                             </DataTemplate>
@@ -326,60 +367,91 @@
         </DataTemplate>
 
         <DataTemplate DataType="{x:Type vm:CodeEditorViewModel}">
-            <Border BorderThickness="0" BorderBrush="Transparent"
-                    behaviors:TagDragDropBehaviors.DropTarget="True">
-                <roslynpad:RoslynCodeEditor behaviors:RoslynCodeEditorBehaviors.EnableRoslyn="True"
+            <DockPanel behaviors:TagDragDropBehaviors.DropTarget="True">
+                <Border DockPanel.Dock="Top" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource BorderColor}"
+                        Background="{DynamicResource HeaderBg}" Padding="10,7">
+                    <DockPanel>
+                        <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Overlay.Monitoring}" Content="Theo dõi IO"
+                                  Foreground="{DynamicResource TextPrimary}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource MutedText}" Text="{Binding CaretLine, StringFormat='Dòng {0}'}"/>
+                            <TextBlock Style="{StaticResource MutedText}" Text="{Binding CaretColumn, StringFormat='  ·  Cột {0}'}" Margin="0,0,10,0"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding Block.FileName}" ToolTip="{Binding AbsolutePath}" Style="{StaticResource MonospaceText}"
+                                   Foreground="{DynamicResource SignalBlue}" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                </Border>
+                <roslynpad:RoslynCodeEditor Margin="4,8" behaviors:RoslynCodeEditorBehaviors.EnableRoslyn="True"
                                             behaviors:RoslynCodeEditorBehaviors.EnableOverlay="True"
-                                            SyntaxHighlighting="{x:Static services:StudioSyntaxHighlighting.CSharpDark}"
+                                            SyntaxHighlighting="{DynamicResource CodeSyntax}"
                                             FontFamily="Cascadia Code,Consolas"
                                             FontSize="14"
                                             ShowLineNumbers="True"
                                             Background="{DynamicResource CardBg}"
                                             Foreground="{DynamicResource TextPrimary}" />
-            </Border>
+            </DockPanel>
         </DataTemplate>
 
         <DataTemplate DataType="{x:Type vm:TagTableViewModel}">
             <DockPanel Margin="0">
                 <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderBg}"
                         BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,0,0,1" Padding="8,4">
-                    <StackPanel Orientation="Horizontal">
+                    <WrapPanel VerticalAlignment="Center">
                         <Button Style="{StaticResource FlatButton}" Command="{Binding AddRowCommand}">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconCodicons Kind="Add" Foreground="{DynamicResource SuccessColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Add Tag" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                <TextBlock Text="Thêm tag" Style="{StaticResource LabelText}" FontSize="12.5" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource FlatButton}" Command="{Binding DeleteRowCommand}">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconCodicons Kind="Trash" Foreground="{DynamicResource DangerColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Delete" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                <TextBlock Text="Xóa" Style="{StaticResource LabelText}" FontSize="12.5" />
                             </StackPanel>
                         </Button>
-                    </StackPanel>
+                        <Button Style="{StaticResource FlatButton}" Command="{Binding ImportCsvCommand}" Content="Nhập CSV"
+                                Margin="6,0,0,0" ToolTip="Xem trước và nhập theo tên tag, giữ lại các dòng còn lại"/>
+                        <Button Style="{StaticResource FlatButton}" Command="{Binding ExportCsvCommand}" Content="Xuất CSV"
+                                ToolTip="Xuất toàn bộ bảng tag dưới dạng CSV UTF-8"/>
+                        <TextBlock Text="Lọc" Style="{StaticResource MutedText}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                        <TextBox Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged, Delay=130}" Width="155" Height="27"
+                                 Margin="6,0,0,0" Padding="6,2" VerticalContentAlignment="Center"
+                                 AutomationProperties.Name="Lọc bảng tag" ToolTip="Lọc theo tên, địa chỉ, thiết bị, hướng, kiểu hoặc ghi chú"/>
+                        <TextBlock Text="{Binding CountLabel}" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="9,0,0,0"/>
+                    </WrapPanel>
                 </Border>
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding CsvNotice}" ToolTip="{Binding CsvNotice}" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource SignalBlue}" Margin="10,5">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CsvNotice}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
 
                 <Border BorderThickness="0" BorderBrush="Transparent"
                         behaviors:TagDragDropBehaviors.DropTarget="True">
-                    <DataGrid ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
-                              Style="{StaticResource FlatDataGrid}">
+                    <DataGrid ItemsSource="{Binding VisibleRows}" EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling" SelectionMode="Single" SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
+                              Style="{StaticResource FlatDataGrid}" RowHeight="34">
                         <DataGrid.Columns>
-                            <DataGridTemplateColumn Header="Name" Width="180">
+                            <DataGridTemplateColumn Header="Tên" Width="180">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Name}" FontWeight="Medium" VerticalAlignment="Center" Margin="8,0"
-                                                   ToolTip="{Binding (Validation.Errors)[0].ErrorContent, RelativeSource={RelativeSource Self}}" />
+                                                   ToolTip="{Binding (Validation.Errors)/ErrorContent, RelativeSource={RelativeSource Self}}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                                 <DataGridTemplateColumn.CellEditingTemplate>
                                     <DataTemplate>
                                         <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
-                                                 ToolTip="{Binding (Validation.Errors)[0].ErrorContent, RelativeSource={RelativeSource Self}}" />
+                                                 ToolTip="{Binding (Validation.Errors)/ErrorContent, RelativeSource={RelativeSource Self}}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellEditingTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="Type" Width="110">
+                            <DataGridTemplateColumn Header="Kiểu" Width="85">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding DataType}" VerticalAlignment="Center" Margin="8,0" />
@@ -393,7 +465,7 @@
                                 </DataGridTemplateColumn.CellEditingTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="Direction" Width="120">
+                            <DataGridTemplateColumn Header="Hướng" Width="99">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Direction}" VerticalAlignment="Center" Margin="8,0" />
@@ -407,39 +479,50 @@
                                 </DataGridTemplateColumn.CellEditingTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="Device" Width="170">
+                            <DataGridTemplateColumn Header="Thiết bị" Width="170">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Device}" VerticalAlignment="Center" Margin="8,0"
-                                                   ToolTip="{Binding (Validation.Errors)[0].ErrorContent, RelativeSource={RelativeSource Self}}" />
+                                                   ToolTip="{Binding (Validation.Errors)/ErrorContent, RelativeSource={RelativeSource Self}}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                                 <DataGridTemplateColumn.CellEditingTemplate>
                                     <DataTemplate>
-                                        <ComboBox ItemsSource="{Binding DataContext.AvailableDevices, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        <ComboBox IsEnabled="{Binding IsDeviceEnabled}" ItemsSource="{Binding DataContext.AvailableDevices, RelativeSource={RelativeSource AncestorType=DataGrid}}"
                                                   SelectedItem="{Binding Device, UpdateSourceTrigger=PropertyChanged}"
                                                   IsEditable="True" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellEditingTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="Address" Width="150">
+                            <DataGridTemplateColumn Header="Địa chỉ" Width="119">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Address}" Style="{StaticResource MonospaceText}" VerticalAlignment="Center" Margin="8,0"
-                                                   ToolTip="{Binding (Validation.Errors)[0].ErrorContent, RelativeSource={RelativeSource Self}}" />
+                                                   ToolTip="{Binding (Validation.Errors)/ErrorContent, RelativeSource={RelativeSource Self}}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                                 <DataGridTemplateColumn.CellEditingTemplate>
                                     <DataTemplate>
-                                        <TextBox Text="{Binding Address, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                        <TextBox IsEnabled="{Binding IsDeviceEnabled}" Text="{Binding Address, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                                  Style="{StaticResource MonospaceTextBox}"
-                                                 ToolTip="{Binding (Validation.Errors)[0].ErrorContent, RelativeSource={RelativeSource Self}}" />
+                                                 ToolTip="{Binding (Validation.Errors)/ErrorContent, RelativeSource={RelativeSource Self}}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellEditingTemplate>
                             </DataGridTemplateColumn>
 
-                            <DataGridTemplateColumn Header="Comment" Width="*">
+                            <DataGridTemplateColumn Header="RETAIN" Width="76">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding Retain, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  IsEnabled="{Binding IsMemory}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  ToolTipService.ShowOnDisabled="True"
+                                                  ToolTip="Memory · giữ giá trị khi STOP hoàn tất. Nạp lại sẽ đặt về 0."/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="Ghi chú" Width="*">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Comment}" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="8,0" />
@@ -475,19 +558,19 @@
                         <Button Style="{StaticResource FlatButton}" Command="{Binding AddDeviceCommand}">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconCodicons Kind="Add" Foreground="{DynamicResource SuccessColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Add Device" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                <TextBlock Text="Thêm" Style="{StaticResource LabelText}" FontSize="12.5" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource FlatButton}" Command="{Binding AddSimulationCommand}">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconCodicons Kind="CircuitBoard" Foreground="{DynamicResource AccentColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Add Sim" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                <TextBlock Text="Mô phỏng" Style="{StaticResource LabelText}" FontSize="12.5" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource FlatButton}" Command="{Binding DeleteSelectedCommand}">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconCodicons Kind="Trash" Foreground="{DynamicResource DangerColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Delete" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                <TextBlock Text="Xóa" Style="{StaticResource LabelText}" FontSize="12.5" />
                             </StackPanel>
                         </Button>
                         <Rectangle Width="1" Height="18" Margin="8,0" Fill="{DynamicResource BorderColor}" />
@@ -495,7 +578,7 @@
                                 IsEnabled="{Binding IsTestingConnection, Converter={StaticResource InverseBool}}">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconCodicons Kind="Plug" Foreground="{DynamicResource AccentColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Test Connection" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                <TextBlock Text="Thử kết nối" Style="{StaticResource LabelText}" FontSize="12.5" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -511,10 +594,10 @@
                     <DataGrid Grid.Row="0" ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
                               AutoGenerateColumns="False" CanUserAddRows="False" Style="{StaticResource FlatDataGrid}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="180" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Tên" Binding="{Binding Name}" Width="180" IsReadOnly="True" />
                             <DataGridTextColumn Header="Driver" Binding="{Binding DriverType}" Width="160" IsReadOnly="True" />
-                            <DataGridTextColumn Header="Settings" Binding="{Binding SettingsSummary}" Width="150" IsReadOnly="True" />
-                            <DataGridTemplateColumn Header="Status" Width="120">
+                            <DataGridTextColumn Header="Tham số" Binding="{Binding SettingsSummary}" Width="150" IsReadOnly="True" />
+                            <DataGridTemplateColumn Header="Trạng thái" Width="120">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
@@ -540,13 +623,13 @@
                     <DockPanel Grid.Row="2" Background="{DynamicResource CardBg}">
                         <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderBg}" Padding="8,4"
                                 BorderThickness="0,0,0,1" BorderBrush="{DynamicResource BorderColor}">
-                            <TextBlock Text="Device Settings" Style="{StaticResource SectionHeader}" Margin="0" />
+                            <TextBlock Text="Cấu hình thiết bị" Style="{StaticResource SectionHeader}" Margin="0" />
                         </Border>
                         <DataGrid ItemsSource="{Binding Settings}" AutoGenerateColumns="False" CanUserAddRows="False"
                                   Style="{StaticResource FlatDataGrid}" BorderThickness="0">
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="Setting" Binding="{Binding Label}" IsReadOnly="True" Width="180" />
-                                <DataGridTextColumn Header="Value" Binding="{Binding Value, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                                <DataGridTextColumn Header="Tham số" Binding="{Binding Label}" IsReadOnly="True" Width="180" />
+                                <DataGridTextColumn Header="Giá trị" Binding="{Binding Value, UpdateSourceTrigger=PropertyChanged}" Width="*" />
                             </DataGrid.Columns>
                         </DataGrid>
                     </DockPanel>
@@ -562,7 +645,7 @@
                         <Button Style="{StaticResource FlatButton}" Command="{Binding ToggleMonitoringCommand}">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconCodicons Kind="Eye" Foreground="{DynamicResource AccentColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Monitor" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                <TextBlock Text="{Binding MonitoringLabel}" Style="{StaticResource LabelText}" FontSize="12.5" />
                             </StackPanel>
                         </Button>
                         <ComboBox Width="180" Margin="6,0"
@@ -572,14 +655,14 @@
                         <Button Style="{StaticResource FlatButton}" Command="{Binding AddSelectedTagCommand}">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconCodicons Kind="Add" Foreground="{DynamicResource SuccessColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Add" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                <TextBlock Text="Thêm" Style="{StaticResource LabelText}" FontSize="12.5" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource FlatButton}" Command="{Binding RemoveSelectedCommand}"
                                 CommandParameter="{Binding SelectedRow, Mode=OneWay}" Margin="6,0">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconCodicons Kind="Trash" Foreground="{DynamicResource DangerColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Remove" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                <TextBlock Text="Xóa" Style="{StaticResource LabelText}" FontSize="12.5" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -587,7 +670,7 @@
 
                 <Border BorderThickness="0" BorderBrush="Transparent"
                         behaviors:TagDragDropBehaviors.DropTarget="True">
-                    <DataGrid ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
+                    <DataGrid ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}" RowHeight="36"
                               AutoGenerateColumns="False" CanUserAddRows="False" Style="{StaticResource FlatDataGrid}"
                               EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True">
                         <DataGrid.RowStyle>
@@ -621,13 +704,13 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="Type" Binding="{Binding DataType}" IsReadOnly="True" Width="90" />
-                            <DataGridTemplateColumn Header="Value" Width="140">
+                            <DataGridTextColumn Header="Kiểu" Binding="{Binding DataType}" IsReadOnly="True" Width="90" />
+                            <DataGridTemplateColumn Header="Giá trị" Width="140">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
                                             <TextBlock Text="⚠️" Visibility="{Binding IsStale, Converter={StaticResource BoolToVisibility}}"
-                                                       ToolTip="Mất kết nối — giữ giá trị cuối cùng" Margin="0,0,6,0" />
+                                                       ToolTip="Giá trị chưa được cập nhật. Kiểm tra kết nối, tên tag và phiên bản nạp." Margin="0,0,6,0" />
                                             <TextBlock Text="{Binding ValueText}" Style="{StaticResource MonospaceText}">
                                                 <TextBlock.Foreground>
                                                     <MultiBinding Converter="{StaticResource ThemeBrush}">
@@ -640,15 +723,15 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="Updated" Binding="{Binding UpdatedAt, StringFormat='HH:mm:ss.fff'}" IsReadOnly="True" Width="120" />
-                            <DataGridTemplateColumn Header="Modify" Width="*">
+                            <DataGridTextColumn Header="Cập nhật" Binding="{Binding UpdatedAt.LocalDateTime, StringFormat='HH:mm:ss.fff'}" IsReadOnly="True" Width="120" />
+                            <DataGridTemplateColumn Header="Ghi một lần" Width="*" MinWidth="185">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0"
-                                                     ToolTip="{Binding ModifyToolTip}">
+                                                     ToolTip="{Binding ModifyToolTip}" Visibility="{Binding CanModify, Converter={StaticResource BoolToVisibility}}">
                                             <TextBox Width="90" Text="{Binding ModifyText, UpdateSourceTrigger=PropertyChanged}"
                                                      IsEnabled="{Binding CanModify}" Style="{StaticResource MonospaceTextBox}" />
-                                            <Button Content="Apply" Margin="6,0,0,0" Style="{StaticResource FlatButton}"
+                                            <Button Content="Ghi" Margin="6,0,0,0" Style="{StaticResource FlatButton}"
                                                     Command="{Binding DataContext.ModifyValueCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
                                                     CommandParameter="{Binding}" />
                                         </StackPanel>
@@ -665,8 +748,17 @@
             <DockPanel Margin="0">
                 <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderBg}"
                         BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,0,0,1" Padding="8,4">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="{Binding Banner}" Foreground="{DynamicResource DangerColor}" FontWeight="Bold" VerticalAlignment="Center" Margin="4,0,12,0" />
+                    <WrapPanel>
+                        <TextBlock Text="{Binding Banner}" FontWeight="Bold" VerticalAlignment="Center" Margin="4,0,12,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasForces}" Value="True"><Setter Property="Foreground" Value="{DynamicResource DangerColor}"/></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                         <ComboBox Width="170" Margin="0,0,6,0"
                                   ItemsSource="{Binding AvailableTags}"
                                   SelectedItem="{Binding SelectedTagName}"
@@ -683,26 +775,26 @@
                         <Button Style="{StaticResource FlatButton}" Command="{Binding RefreshCommand}" Margin="6,0">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconCodicons Kind="Sync" Foreground="{DynamicResource AccentColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Refresh" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                <TextBlock Text="Làm mới" Style="{StaticResource LabelText}" FontSize="12.5" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource FlatButton}" Foreground="{DynamicResource DangerColor}"
                                 Command="{Binding ClearAllCommand}" Margin="6,0">
                             <StackPanel Orientation="Horizontal">
                                 <iconPacks:PackIconCodicons Kind="Trash" Foreground="{DynamicResource DangerColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Clear All" Style="{StaticResource LabelText}" FontSize="12.5" />
+                                <TextBlock Text="Gỡ tất cả" Style="{StaticResource LabelText}" FontSize="12.5" />
                             </StackPanel>
                         </Button>
-                    </StackPanel>
+                    </WrapPanel>
                 </Border>
                 <DataGrid ItemsSource="{Binding Rows}" AutoGenerateColumns="False" CanUserAddRows="False" Style="{StaticResource FlatDataGrid}">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="Tag" Binding="{Binding TagName}" IsReadOnly="True" Width="220" />
-                        <DataGridTextColumn Header="Force value" Binding="{Binding ValueText}" IsReadOnly="True" Width="140" />
+                        <DataGridTextColumn Header="Giá trị Force" Binding="{Binding ValueText}" IsReadOnly="True" Width="140" />
                         <DataGridTemplateColumn Header="" Width="100">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <Button Content="Clear" Style="{StaticResource FlatButton}"
+                                    <Button Content="Gỡ" Style="{StaticResource FlatButton}"
                                             Command="{Binding DataContext.ClearCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
                                             CommandParameter="{Binding}" />
                                 </DataTemplate>
@@ -719,7 +811,7 @@
                     <TextBlock Text="{Binding BannerMessage}" Foreground="{DynamicResource TextOnAccent}" TextWrapping="Wrap" FontSize="12.5" />
                 </Border>
                 <avalonedit:TextEditor IsReadOnly="True"
-                                       SyntaxHighlighting="{x:Static services:StudioSyntaxHighlighting.CSharpDark}"
+                                       SyntaxHighlighting="{DynamicResource CodeSyntax}"
                                        FontFamily="Cascadia Code,Consolas"
                                        FontSize="14"
                                        ShowLineNumbers="True"
@@ -736,74 +828,95 @@
                 BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,0,0,1">
             <StackPanel>
                 <!-- Main Menu Bar + Top Right Theme Switcher -->
-                <Grid Background="Transparent">
+                <Grid Background="Transparent" MinHeight="32">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-
-                    <Menu Grid.Column="0" Background="Transparent" Padding="4,2">
-                        <MenuItem Header="_File">
-                            <MenuItem Header="New project..." Command="{Binding NewProjectCommand}" InputGestureText="Ctrl+N">
+                    <Menu Background="Transparent" VerticalAlignment="Center" Margin="6,0,0,0" Padding="4,2">
+                        <MenuItem Header="_Dự án">
+                            <MenuItem Header="Tạo dự án…" Command="{Binding NewProjectCommand}" InputGestureText="Ctrl+N">
                                 <MenuItem.Icon>
                                     <iconPacks:PackIconCodicons Kind="NewFile" Foreground="{DynamicResource AccentColor}" Width="15" Height="15" />
                                 </MenuItem.Icon>
                             </MenuItem>
-                            <MenuItem Header="Open project..." Command="{Binding OpenProjectCommand}" InputGestureText="Ctrl+O">
+                            <MenuItem Header="Mở dự án…" Command="{Binding OpenProjectCommand}" InputGestureText="Ctrl+O">
                                 <MenuItem.Icon>
                                     <iconPacks:PackIconCodicons Kind="FolderOpened" Foreground="{DynamicResource WarningColor}" Width="15" Height="15" />
                                 </MenuItem.Icon>
                             </MenuItem>
                             <Separator />
-                            <MenuItem Header="Save all" Command="{Binding SaveAllCommand}" InputGestureText="Ctrl+S">
+                            <MenuItem Header="Lưu tất cả" Command="{Binding SaveAllCommand}" InputGestureText="Ctrl+S">
                                 <MenuItem.Icon>
                                     <iconPacks:PackIconCodicons Kind="SaveAll" Foreground="{DynamicResource AccentColor}" Width="15" Height="15" />
                                 </MenuItem.Icon>
                             </MenuItem>
-                            <MenuItem Header="Close project" Command="{Binding CloseProjectCommand}">
+                            <MenuItem Header="Mở dự án mẫu" Command="{Binding OpenDemoCommand}" />
+                            <Separator />
+                            <MenuItem Header="Sao lưu mã nguồn…" Command="{Binding BackupSourceCommand}" IsEnabled="{Binding CanCompile}" InputGestureText="Ctrl+Shift+S" />
+                            <MenuItem Header="Khôi phục mã nguồn…" Command="{Binding RestoreSourceCommand}" />
+                            <Separator />
+                            <MenuItem Header="Xuất ứng dụng PLC…" Command="{Binding ExportPackageCommand}" IsEnabled="{Binding CanCompile}" InputGestureText="Ctrl+Shift+E" />
+                            <MenuItem Header="Đóng dự án" Command="{Binding CloseProjectCommand}">
                                 <MenuItem.Icon>
                                     <iconPacks:PackIconCodicons Kind="Close" Foreground="{DynamicResource TextSecondary}" Width="14" Height="14" />
                                 </MenuItem.Icon>
                             </MenuItem>
                         </MenuItem>
 
-                        <MenuItem Header="_Online">
+                        <MenuItem Header="_Runtime">
+                            <MenuItem Header="Kết nối" Command="{Binding ConnectCommand}" IsEnabled="{Binding CanConnect}" />
+                            <MenuItem Header="Ngắt kết nối" Command="{Binding DisconnectCommand}" IsEnabled="{Binding CanDisconnect}" />
+                            <Separator/>
                             <MenuItem Header="Build" Command="{Binding CompileCommand}" IsEnabled="{Binding CanCompile}" InputGestureText="Ctrl+Shift+B">
                                 <MenuItem.Icon>
                                     <iconPacks:PackIconCodicons Kind="Tools" Foreground="{DynamicResource AccentColor}" Width="15" Height="15" />
                                 </MenuItem.Icon>
                             </MenuItem>
-                            <MenuItem Header="Deploy to Runtime" Command="{Binding DeployCommand}" IsEnabled="{Binding CanDeploy}" InputGestureText="F5">
+                            <MenuItem Header="Đối chiếu với Runtime" Command="{Binding CompareDeploymentCommand}"
+                                      IsEnabled="{Binding CanCompare}" InputGestureText="F7" />
+                            <MenuItem Header="Nạp ở STOP" Command="{Binding DeployCommand}" IsEnabled="{Binding CanDeploy}" InputGestureText="F5">
                                 <MenuItem.Icon>
                                     <iconPacks:PackIconCodicons Kind="Play" Foreground="{DynamicResource SuccessColor}" Width="15" Height="15" />
                                 </MenuItem.Icon>
                             </MenuItem>
                             <Separator />
-                            <MenuItem Header="Start Runtime" Command="{Binding StartRuntimeCommand}" IsEnabled="{Binding CanStart}">
+                            <MenuItem Header="Nạp và chạy" Command="{Binding DeployAndRunCommand}" IsEnabled="{Binding CanDeploy}" InputGestureText="Ctrl+F5" />
+                            <MenuItem Header="Chạy chương trình" Command="{Binding StartRuntimeCommand}" IsEnabled="{Binding CanStart}">
                                 <MenuItem.Icon>
                                     <iconPacks:PackIconCodicons Kind="Play" Foreground="{DynamicResource SuccessColor}" Width="15" Height="15" />
                                 </MenuItem.Icon>
                             </MenuItem>
-                            <MenuItem Header="Stop Runtime" Command="{Binding StopRuntimeCommand}" IsEnabled="{Binding CanStop}">
+                            <MenuItem Header="Dừng chương trình" Command="{Binding StopRuntimeCommand}" IsEnabled="{Binding CanStop}">
                                 <MenuItem.Icon>
                                     <iconPacks:PackIconCodicons Kind="DebugStop" Foreground="{DynamicResource DangerColor}" Width="15" Height="15" />
                                 </MenuItem.Icon>
                             </MenuItem>
-                            <MenuItem Header="Reset Runtime" Command="{Binding ResetRuntimeCommand}" IsEnabled="{Binding CanReset}">
+                            <MenuItem Header="Reset lỗi" Command="{Binding ResetRuntimeCommand}" IsEnabled="{Binding CanReset}">
                                 <MenuItem.Icon>
                                     <iconPacks:PackIconCodicons Kind="DebugRestart" Foreground="{DynamicResource AccentColor}" Width="15" Height="15" />
                                 </MenuItem.Icon>
                             </MenuItem>
+                            <Separator/>
+                            <MenuItem Header="Khôi phục bản trước" Command="{Binding RollbackCommand}" IsEnabled="{Binding CanRollback}" />
+                            <MenuItem Header="Thoát Runtime" Command="{Binding ShutdownRuntimeCommand}" IsEnabled="{Binding CanShutdown}" />
                         </MenuItem>
 
-                        <MenuItem Header="_View">
+                        <MenuItem Header="_Hiển thị">
+                            <MenuItem Header="Tổng quan PLC" Command="{Binding OpenDiagnosticsCommand}" InputGestureText="Ctrl+Shift+D" />
+                            <MenuItem Header="Mã chính" Command="{Binding OpenMainBlockCommand}" />
+                            <MenuItem Header="Watch" Command="{Binding OpenWatchCommand}" />
+                            <MenuItem Header="Đồ thị tín hiệu" Command="{Binding OpenSignalTraceCommand}" InputGestureText="Ctrl+Shift+T"/>
+                            <MenuItem Header="Thiết bị" Command="{Binding OpenDevicesCommand}" />
+                            <Separator/>
                             <MenuItem Header="{Binding ThemeToggleText}" Command="{Binding ToggleThemeCommand}">
                                 <MenuItem.Icon>
                                     <iconPacks:PackIconCodicons Kind="ColorMode" Foreground="{DynamicResource AccentColor}" Width="15" Height="15" />
                                 </MenuItem.Icon>
                             </MenuItem>
                             <Separator />
-                            <MenuItem Header="Reset layout" Command="{Binding ResetLayoutCommand}">
+                            <MenuItem Header="Khôi phục bố cục" Command="{Binding ResetLayoutCommand}">
                                 <MenuItem.Icon>
                                     <iconPacks:PackIconCodicons Kind="Layout" Foreground="{DynamicResource TextSecondary}" Width="15" Height="15" />
                                 </MenuItem.Icon>
@@ -811,8 +924,10 @@
                         </MenuItem>
                     </Menu>
 
+                    <TextBlock Grid.Column="1" Margin="14,0" Text="{Binding Operation}" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding Operation}" Style="{StaticResource MutedText}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                     <!-- Nút chuyển đổi Theme góc phải trên thanh Menu -->
-                    <Button Grid.Column="1" Style="{StaticResource FlatButton}" Command="{Binding ToggleThemeCommand}"
+                    <Button Grid.Column="2" Style="{StaticResource FlatButton}" Command="{Binding ToggleThemeCommand}"
                             ToolTip="Chuyển đổi giao diện Sáng / Tối" Margin="0,2,8,2" Padding="8,2" Height="24">
                         <StackPanel Orientation="Horizontal">
                             <iconPacks:PackIconCodicons Kind="ColorMode" Foreground="{DynamicResource AccentColor}" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center" />
@@ -821,51 +936,45 @@
                     </Button>
                 </Grid>
 
-                <!-- Toolbar kiểu Visual Studio 2022 -->
-                <Border BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,1,0,0" Padding="8,4">
-                    <StackPanel Orientation="Horizontal">
-                        <Button Style="{StaticResource ToolBarIconButton}" Command="{Binding NewProjectCommand}" ToolTip="New Project (Ctrl+N)">
-                            <iconPacks:PackIconCodicons Kind="NewFile" Foreground="{DynamicResource AccentColor}" Width="16" Height="16" />
-                        </Button>
-                        <Button Style="{StaticResource ToolBarIconButton}" Command="{Binding OpenProjectCommand}" ToolTip="Open Project (Ctrl+O)">
-                            <iconPacks:PackIconCodicons Kind="FolderOpened" Foreground="{DynamicResource WarningColor}" Width="16" Height="16" />
-                        </Button>
-                        <Button Style="{StaticResource ToolBarIconButton}" Command="{Binding SaveAllCommand}" ToolTip="Save All (Ctrl+S)">
-                            <iconPacks:PackIconCodicons Kind="SaveAll" Foreground="{DynamicResource AccentColor}" Width="16" Height="16" />
-                        </Button>
-
-                        <Rectangle Width="1" Height="18" Margin="8,0" Fill="{DynamicResource BorderColor}" />
-
-                        <Button Style="{StaticResource ToolBarIconButton}" Command="{Binding CompileCommand}" IsEnabled="{Binding CanCompile}" ToolTip="Build Project (Ctrl+Shift+B)">
-                            <iconPacks:PackIconCodicons Kind="Tools" Foreground="{DynamicResource AccentColor}" Width="16" Height="16" />
-                        </Button>
-
-                        <!-- Deploy / Primary Run button kiểu VS 2022 -->
-                        <Button Style="{StaticResource VSPrimaryRunButton}" Command="{Binding DeployCommand}" IsEnabled="{Binding CanDeploy}" ToolTip="Deploy to Runtime (F5)">
-                            <StackPanel Orientation="Horizontal">
-                                <iconPacks:PackIconCodicons Kind="Play" Foreground="{DynamicResource SuccessColor}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Deploy" FontWeight="Bold" FontSize="12.5" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-
-                        <Rectangle Width="1" Height="18" Margin="8,0" Fill="{DynamicResource BorderColor}" />
-
-                        <Button Style="{StaticResource ToolBarIconButton}" Command="{Binding StartRuntimeCommand}" IsEnabled="{Binding CanStart}" ToolTip="Start Runtime">
-                            <iconPacks:PackIconCodicons Kind="Play" Foreground="{DynamicResource SuccessColor}" Width="16" Height="16" />
-                        </Button>
-                        <Button Style="{StaticResource ToolBarIconButton}" Command="{Binding StopRuntimeCommand}" IsEnabled="{Binding CanStop}" ToolTip="Stop Runtime">
-                            <iconPacks:PackIconCodicons Kind="DebugStop" Foreground="{DynamicResource DangerColor}" Width="16" Height="16" />
-                        </Button>
-                        <Button Style="{StaticResource ToolBarIconButton}" Command="{Binding ResetRuntimeCommand}" IsEnabled="{Binding CanReset}" ToolTip="Reset Runtime">
-                            <iconPacks:PackIconCodicons Kind="DebugRestart" Foreground="{DynamicResource AccentColor}" Width="16" Height="16" />
-                        </Button>
-                    </StackPanel>
+                <Border Style="{StaticResource WorkBar}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,1,0,0" Padding="8,6">
+                    <DockPanel>
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                            <Button Style="{StaticResource ToolBarIconButton}" Command="{Binding OpenProjectCommand}" ToolTip="Mở dự án (Ctrl+O)">
+                                <iconPacks:PackIconCodicons Kind="FolderOpened" Foreground="{DynamicResource WarningColor}" Width="17" Height="17"/>
+                            </Button>
+                            <Button Style="{StaticResource ToolBarIconButton}" Command="{Binding SaveAllCommand}" ToolTip="Lưu tất cả (Ctrl+S)">
+                                <iconPacks:PackIconCodicons Kind="SaveAll" Foreground="{DynamicResource SignalBlue}" Width="17" Height="17"/>
+                            </Button>
+                            <Rectangle Width="1" Height="18" Margin="8,0" Fill="{DynamicResource BorderColor}" />
+                            <Button Style="{StaticResource FlatButton}" Height="29" Content="Tổng quan" Command="{Binding OpenDiagnosticsCommand}" ToolTip="Ctrl+Shift+D"/>
+                            <Button Style="{StaticResource FlatButton}" Height="29" Content="Kết nối" Command="{Binding ConnectCommand}" IsEnabled="{Binding CanConnect}"/>
+                            <Button Style="{StaticResource FlatButton}" Height="29" Content="Build" Command="{Binding CompileCommand}" IsEnabled="{Binding CanCompile}" ToolTip="Ctrl+Shift+B"/>
+                            <Button Style="{StaticResource AccentButton}" Height="29" Content="Nạp ở STOP" Command="{Binding DeployCommand}" IsEnabled="{Binding CanDeploy}" ToolTip="Build và nạp ở STOP (F5)"/>
+                            <Button Style="{StaticResource FlatButton}" Height="29" Content="Xuất gói" Command="{Binding ExportPackageCommand}" IsEnabled="{Binding CanCompile}" ToolTip="ZIP, bộ cài EXE hoặc DBIPLC (Ctrl+Shift+E)"/>
+                            <Rectangle Width="1" Height="18" Margin="8,0" Fill="{DynamicResource BorderColor}" />
+                            <Button Style="{StaticResource FlatButton}" Height="29" Command="{Binding StartRuntimeCommand}" IsEnabled="{Binding CanStart}" ToolTip="Chạy chương trình đã đối chiếu">
+                                <StackPanel Orientation="Horizontal">
+                                    <iconPacks:PackIconCodicons Kind="Play" Foreground="{DynamicResource SuccessColor}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="RUN" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource FlatButton}" Height="29" Command="{Binding StopRuntimeCommand}" IsEnabled="{Binding CanStop}" ToolTip="Dừng chương trình">
+                                <StackPanel Orientation="Horizontal">
+                                    <iconPacks:PackIconCodicons Kind="DebugStop" Foreground="{DynamicResource DangerColor}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="STOP" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource FlatButton}" Height="29" Content="Reset" Command="{Binding ResetRuntimeCommand}" IsEnabled="{Binding CanReset}"/>
+                        </StackPanel>
+                        <TextBlock Margin="12,0,6,0" Text="{Binding RevisionSummary}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SignalBlue}" HorizontalAlignment="Right"
+                                   ToolTip="{Binding RevisionSummary}"/>
+                    </DockPanel>
                 </Border>
             </StackPanel>
         </Border>
 
-        <!-- Status Bar kiểu Visual Studio 2022 -->
-        <Border DockPanel.Dock="Bottom" Background="{DynamicResource HeaderBg}"
+        <Border DockPanel.Dock="Bottom" Style="{StaticResource WorkBar}" Background="{DynamicResource HeaderBg}"
                 BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,1,0,0" Padding="8,4">
             <Grid DataContext="{Binding StatusBar}">
                 <Grid.ColumnDefinitions>
@@ -883,7 +992,7 @@
                             <Binding Path="Version" Source="{x:Static services:ThemeVersion.Instance}" />
                         </MultiBinding>
                     </Border.Background>
-                    <TextBlock Text="{Binding StateLabel}" Foreground="{DynamicResource TextOnAccent}"
+                    <TextBlock Text="{Binding StateLabel}" Foreground="{DynamicResource WindowBg}"
                                FontWeight="Bold" FontSize="12" />
                 </Border>
 
@@ -903,25 +1012,33 @@
                         Visibility="{Binding DataContext.HasActiveForces, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVisibility}}"
                         ToolTip="Force ghi đè tín hiệu thật. Mở Force Table để gỡ.">
                     <TextBlock Text="{Binding DataContext.ForceBanner, RelativeSource={RelativeSource AncestorType=Window}}"
-                               Foreground="{DynamicResource TextOnAccent}" FontWeight="Bold" FontSize="12" />
+                               Foreground="{DynamicResource WindowBg}" FontWeight="Bold" FontSize="12" />
                 </Border>
 
                 <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
                     <Rectangle Width="1" Height="16" Margin="4,0,10,0" Fill="{DynamicResource BorderColor}" />
                     <TextBlock Style="{StaticResource MutedText}" FontSize="12.5" VerticalAlignment="Center">
                         <Run Text="{Binding AutoStartIndicator, Mode=OneWay}" />
-                        <Run Text=" · Project: " />
+                        <Run Text=" · " />
                         <Run Text="{Binding ProjectName, Mode=OneWay}" />
                     </TextBlock>
                 </StackPanel>
             </Grid>
         </Border>
 
+        <Grid>
         <!-- Trung tâm làm việc với AvalonDock -->
         <avalondock:DockingManager x:Name="Docking"
                                    Validation.ErrorTemplate="{x:Null}"
                                    DocumentsSource="{Binding Editors.Documents}"
-                                   ActiveContent="{Binding Editors.ActiveDocument, Mode=TwoWay}">
+                                   ActiveContent="{Binding Editors.ActiveDocument, Mode=TwoWay, Converter={StaticResource ActiveDocument}}">
+            <avalondock:DockingManager.Style>
+                <Style TargetType="{x:Type avalondock:DockingManager}" BasedOn="{StaticResource {x:Type avalondock:DockingManager}}">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Project}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </avalondock:DockingManager.Style>
             <avalondock:DockingManager.LayoutItemContainerStyle>
                 <Style TargetType="{x:Type adcontrols:LayoutItem}">
                     <Setter Property="Title" Value="{Binding Model.Title}" />
@@ -931,9 +1048,9 @@
 
             <avalondock:LayoutRoot>
                 <avalondock:LayoutPanel Orientation="Horizontal">
-                    <avalondock:LayoutAnchorablePaneGroup DockWidth="280">
+                    <avalondock:LayoutAnchorablePaneGroup DockWidth="238">
                         <avalondock:LayoutAnchorablePane>
-                            <avalondock:LayoutAnchorable x:Name="ProjectPane" Title="PROJECT EXPLORER"
+                            <avalondock:LayoutAnchorable x:Name="ProjectPane" Title="DỰ ÁN"
                                                          ContentId="ProjectTree"
                                                          CanClose="False" />
                         </avalondock:LayoutAnchorablePane>
@@ -944,16 +1061,16 @@
                             <avalondock:LayoutDocumentPane />
                         </avalondock:LayoutDocumentPaneGroup>
 
-                        <avalondock:LayoutAnchorablePaneGroup DockHeight="200">
+                        <avalondock:LayoutAnchorablePaneGroup DockHeight="188">
                             <avalondock:LayoutAnchorablePane>
-                                <avalondock:LayoutAnchorable x:Name="InspectorPane" Title="INSPECTOR &amp; DIAGNOSTICS"
+                                <avalondock:LayoutAnchorable x:Name="InspectorPane" Title="THÔNG TIN"
                                                              ContentId="Inspector"
                                                              CanClose="False" />
                             </avalondock:LayoutAnchorablePane>
                         </avalondock:LayoutAnchorablePaneGroup>
                     </avalondock:LayoutPanel>
 
-                    <avalondock:LayoutAnchorablePaneGroup DockWidth="260">
+                    <avalondock:LayoutAnchorablePaneGroup DockWidth="224">
                         <avalondock:LayoutAnchorablePane>
                             <avalondock:LayoutAnchorable x:Name="ToolboxPane" Title="TOOLBOX"
                                                          ContentId="TaskCards"
@@ -963,5 +1080,16 @@
                 </avalondock:LayoutPanel>
             </avalondock:LayoutRoot>
         </avalondock:DockingManager>
+        <views:WelcomeView>
+            <views:WelcomeView.Style>
+                <Style TargetType="{x:Type views:WelcomeView}">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Project}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </views:WelcomeView.Style>
+        </views:WelcomeView>
+        </Grid>
     </DockPanel>
 </Window>

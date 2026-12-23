@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 
 namespace DBI.Controller.Studio.Core.Services.Runtime;
 
@@ -39,7 +40,7 @@ public class RuntimeProcessLauncher
 
     public int PipeReadyTimeoutMs { get; set; } = 10_000;
 
-    public bool Headless { get; set; }
+    public bool Headless { get; set; } = true;
 
     public async Task<LaunchResult> EnsureRunningAsync(
         RuntimeConnectionTarget target,
@@ -51,7 +52,10 @@ public class RuntimeProcessLauncher
             return new LaunchResult(LaunchOutcome.SkippedRemote,
                 $"Runtime nằm ở '{target.Host}' — Studio chỉ kết nối, không tự khởi động.");
 
-        if (IsPipeAvailable(target.PipeName))
+        if (!Protocol.ProtocolConstants.IsValidPipeName(target.PipeName))
+            return new(LaunchOutcome.Failed, "Tên pipe không hợp lệ.");
+
+        if (await Task.Run(() => IsPipeAvailable(target.PipeName), cancellationToken).ConfigureAwait(false))
             return new LaunchResult(LaunchOutcome.AlreadyRunning);
 
         string? executable = ResolveExecutable();
@@ -63,7 +67,18 @@ public class RuntimeProcessLauncher
                 "Hãy khởi động Runtime bằng tay, hoặc kiểm tra lại cách đóng gói.");
         }
 
-        var process = StartProcess(executable, target);
+        try
+        {
+            var folder = Path.GetDirectoryName(Path.GetFullPath(executable))!;
+            await Task.Run(() => Protocol.RuntimeInventory.VerifyForLaunch(folder, ct: cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            return new(LaunchOutcome.Failed, $"Không thể mở Runtime · {ex.Message}");
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        using var process = StartProcess(executable, target);
 
         if (process is null)
             return new LaunchResult(LaunchOutcome.Failed, $"Khởi động '{executable}' thất bại.");
@@ -83,6 +98,19 @@ public class RuntimeProcessLauncher
     /// </summary>
     public virtual bool IsPipeAvailable(string pipeName)
     {
+        // Không kết nối thử trên Windows. Việc chiếm phiên duy nhất bằng probe
+        // có thể khiến Runtime từ chối ngay chính phiên kết nối tiếp theo của Studio.
+        if (OperatingSystem.IsWindows())
+        {
+            string name = @"\\.\pipe\" + pipeName;
+            for (int attempt = 0; attempt < 20; attempt++)
+            {
+                if (WaitNamedPipe(name, 1)) return true;
+                if (Marshal.GetLastWin32Error() is 121 or 231) return true;
+                Thread.Sleep(10);
+            }
+            return false;
+        }
         try
         {
             using var probe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut);
@@ -101,20 +129,28 @@ public class RuntimeProcessLauncher
         }
     }
 
+    [DllImport("kernel32.dll", EntryPoint = "WaitNamedPipeW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WaitNamedPipe(string pipeName, uint timeoutMs);
+
     protected virtual string? ResolveExecutable()
     {
-        string directory = SearchDirectory ?? AppContext.BaseDirectory;
-
-        foreach (string candidate in new[]
+        var roots = new List<string> { SearchDirectory ?? AppContext.BaseDirectory };
+        if (SearchDirectory is null)
         {
-            Path.Combine(directory, ExecutableName + ".exe"),
-            Path.Combine(directory, ExecutableName),
-            Path.Combine(directory, ExecutableName + ".dll")
-        })
-        {
-            if (File.Exists(candidate)) return candidate;
+            roots.Add(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Runtime")));
+            // Cây build từ mã nguồn, cùng cấu hình Debug/Release với Studio.
+            var framework = new DirectoryInfo(AppContext.BaseDirectory);
+            if (framework.Parent?.Parent?.Name == "bin")
+                roots.Add(Path.GetFullPath(Path.Combine(framework.FullName, "..", "..", "..", "..",
+                    "DBI.Controller.Runtime", "bin", framework.Parent.Name, "net10.0")));
         }
-
+        foreach (var root in roots)
+        foreach (var suffix in new[] { ".exe", "", ".dll" })
+        {
+            string path = Path.Combine(root, ExecutableName + suffix);
+            if (File.Exists(path)) return path;
+        }
         return null;
     }
 
@@ -137,6 +173,8 @@ public class RuntimeProcessLauncher
             info.FileName = executable;
         }
 
+        // Mở Studio để kiểm tra không được tự chạy chương trình đã lưu từ trước.
+        info.ArgumentList.Add("--no-autostart");
         info.ArgumentList.Add("--pipe");
         info.ArgumentList.Add(target.PipeName);
 
@@ -152,7 +190,7 @@ public class RuntimeProcessLauncher
         while (DateTime.UtcNow < deadline)
         {
             if (ct.IsCancellationRequested) return false;
-            if (IsPipeAvailable(pipeName)) return true;
+            if (await Task.Run(() => IsPipeAvailable(pipeName), ct).ConfigureAwait(false)) return true;
 
             await Task.Delay(200, ct).ConfigureAwait(false);
         }

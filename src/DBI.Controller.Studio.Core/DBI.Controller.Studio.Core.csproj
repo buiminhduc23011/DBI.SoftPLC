@@ -18,4 +18,21 @@
     <ProjectReference Include="..\DBI.Controller.Protocol\DBI.Controller.Protocol.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="..\DBI.Controller.SDK\ControllerProgram.cs;..\DBI.Controller.SDK\IO\*.cs;..\DBI.Controller.SDK\Primitives\*.cs"
+                      LogicalName="ControllerSdk/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)ReferenceNames.txt" LogicalName="ReferenceNames.txt" />
+    <EmbeddedResource Include="..\..\assets\branding\app.ico" LogicalName="Packaging/app.ico" />
+    <EmbeddedResource Include="..\..\build\installers\controller.iss" LogicalName="Packaging/controller.iss" />
+    <EmbeddedResource Include="..\..\build\installers\install-guard.iss" LogicalName="Packaging/install-guard.iss" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="$(DbiRoslynVersion)" />
+  </ItemGroup>
+  <Target Name="WriteControllerFramework" BeforeTargets="PrepareResourceNames" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <_ControllerFramework Include="@(ReferencePath)" Condition="'%(ReferencePath.FrameworkReferenceName)' == 'Microsoft.NETCore.App'" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)ReferenceNames.txt"
+                      Lines="@(_ControllerFramework->'%(Filename)%(Extension)')" Overwrite="true"
+                      WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
+  </Target>
 </Project>

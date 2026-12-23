@@ -11,14 +11,15 @@ public sealed class WatchTableViewModelTests
     public async Task Monitoring_SubscriptionUpdatesOnlyWatchedRows()
     {
         string root = Path.Combine(Path.GetTempPath(), "dbi-watch-" + Guid.NewGuid().ToString("N"));
-        var projects = new ProjectService();
+        var projects = new ProjectService(new RecentProjectsService(root));
         try
         {
             var loaded = projects.CreateNew(root, "Machine");
             var project = loaded.Project!;
+            project.TagTables[0].Tags.Add(new Tag { Name = "StartButton", DataType = TagDataType.Bool });
             project.WatchTables.Add(new WatchTable { Name = "Watch", TagNames = { "StartButton" } });
             var runtime = new FakeRuntimeClient();
-            var view = new WatchTableViewModel(project, project.WatchTables[0], runtime, projects);
+            using var view = new WatchTableViewModel(project, project.WatchTables[0], runtime, projects);
 
             view.ToggleMonitoringCommand.Execute(null);
             runtime.SetTagValue("StartButton", true);
@@ -69,10 +70,10 @@ public sealed class WatchTableViewModelTests
     }
 
     [Fact]
-    public void ConnectionLost_RowsGoStale_KeepLastValue_ReconnectResubscribes()
+    public async Task ConnectionLost_RowsGoStale_KeepLastValue_ReconnectResubscribes()
     {
         var (view, runtime, _) = CreateView();
-        runtime.ConnectAsync(new RuntimeConnectionTarget());
+        await runtime.ConnectAsync(new RuntimeConnectionTarget());
         view.ToggleMonitoringCommand.Execute(null);
         runtime.SetTagValue("StartButton", true);
         view.FlushPending();
@@ -81,8 +82,12 @@ public sealed class WatchTableViewModelTests
         Assert.All(view.Rows, r => Assert.True(r.IsStale));
         Assert.Equal("TRUE", view.Rows.Single().ValueText); // giữ giá trị cuối, không xoá về 0
 
-        runtime.ConnectAsync(new RuntimeConnectionTarget());
-        Assert.False(view.Rows.Single().IsStale); // nối lại → hết stale
+        await runtime.ConnectAsync(new RuntimeConnectionTarget());
+        Assert.True(view.Rows.Single().IsStale); // Chờ mẫu đầu tiên của kết nối mới.
+        runtime.SetTagValue("StartButton", false);
+        view.FlushPending();
+        Assert.False(view.Rows.Single().IsStale);
+        Assert.Equal("FALSE", view.Rows.Single().ValueText);
         Assert.Contains("StartButton", runtime.SubscribedTags); // tự subscribe lại
     }
 
@@ -119,7 +124,7 @@ public sealed class WatchTableViewModelTests
         TagDirection direction = TagDirection.Input, string? extraTag = null)
     {
         string root = Path.Combine(Path.GetTempPath(), "dbi-watch-" + Guid.NewGuid().ToString("N"));
-        var projects = new ProjectService();
+        var projects = new ProjectService(new RecentProjectsService(root));
         var loaded = projects.CreateNew(root, "Machine");
         var project = loaded.Project!;
         project.Devices.Add(new DeviceConfig { Name = "Sim", DriverType = "Simulation" });

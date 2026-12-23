@@ -4,6 +4,8 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using AvalonDock.Controls;
+using DBI.Controller.Studio.Behaviors;
 using DBI.Controller.Studio.Core.ViewModels;
 using DBI.Controller.Studio.Services;
 
@@ -16,6 +18,12 @@ public partial class MainWindow : Window
 
     private readonly ShellViewModel _shell;
 
+    static MainWindow()
+    {
+        foreach (var type in new[] { typeof(LayoutDocumentPaneControl), typeof(LayoutAnchorablePaneControl) })
+            EventManager.RegisterClassHandler(type, LoadedEvent, new RoutedEventHandler(DockChrome.ApplyPane));
+    }
+
     public MainWindow(ShellViewModel shell)
     {
         _shell = shell ?? throw new ArgumentNullException(nameof(shell));
@@ -23,6 +31,12 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         DataContext = _shell;
+        _shell.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ShellViewModel.Project) && _shell.Project != null &&
+                _shell.Editors.Documents.Count == 0)
+                _shell.OpenDiagnosticsCommand.Execute(null);
+        };
         ProjectPane.Content = _shell.ProjectTree;
         InspectorPane.Content = _shell.Inspector;
         ToolboxPane.Content = _shell.TaskCards;
@@ -35,6 +49,17 @@ public partial class MainWindow : Window
         // Nó vẫn đi qua interface ILayoutPersistence — ShellViewModel không biết AvalonDock là gì.
         _shell.AttachLayout(new DockLayoutService(Docking, _shell.ResolveContent));
         Docking.Loaded += (_, _) => NormalizeDockChrome();
+        // Nút X và menu của AvalonDock cũng phải qua bước xác nhận thay đổi chưa lưu.
+        Docking.DocumentClosing += (_, e) =>
+        {
+            if (e.Document.Content is not DocumentViewModelBase doc) return;
+            e.Cancel = !_shell.Editors.ConfirmClose(doc);
+        };
+        Docking.DocumentClosed += (_, e) =>
+        {
+            if (e.Document.Content is DocumentViewModelBase doc)
+                _shell.Editors.RemoveClosed(doc);
+        };
     }
 
     /// <summary>
@@ -49,13 +74,13 @@ public partial class MainWindow : Window
         FocusToolboxFilterBox();
     }
 
-    private void FocusToolboxFilterBox()
+    private void FocusToolboxFilterBox(bool firstAttempt = true)
     {
         var filterBox = Descendants(Docking).OfType<TextBox>().FirstOrDefault(t => t.Name == "ToolboxFilterBox");
         if (filterBox is null)
         {
             // Template của pane chưa render xong (vừa Show) — thử lại ở priority Loaded.
-            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(FocusToolboxFilterBox));
+            if (firstAttempt) _ = RetryFocusAsync();
             return;
         }
 
@@ -63,7 +88,13 @@ public partial class MainWindow : Window
         filterBox.SelectAll();
     }
 
-    private void OnFocusToolboxFilterCanExecute(object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = true;
+    private async Task RetryFocusAsync()
+    {
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Loaded);
+        FocusToolboxFilterBox(false);
+    }
+
+    private void OnFocusToolboxFilterCanExecute(object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = _shell.Project is not null;
 
     private void NormalizeDockChrome()
     {
@@ -79,8 +110,6 @@ public partial class MainWindow : Window
             else if (element is GridSplitter splitter)
             {
                 splitter.Margin = new Thickness(0);
-                splitter.Width = 1;
-                splitter.Height = 1;
             }
         }
     }
@@ -99,27 +128,55 @@ public partial class MainWindow : Window
     /// Cảnh báo trước khi đóng nếu máy đang chạy — đóng Studio <b>không</b> dừng máy (ADR-001).
     /// Còn force thì hỏi 3 lựa chọn (Task 11.4) — force tiếp tục hiệu lực ở Runtime.
     /// </summary>
-    protected override async void OnClosing(CancelEventArgs e)
+    private bool _confirmingClose;
+    private bool _readyToClose;
+
+    protected override void OnClosing(CancelEventArgs e)
     {
-        _shell.SaveLayout();
-
-        if (!_shell.ConfirmCloseWithForcesAsync().GetAwaiter().GetResult())
-        {
-            e.Cancel = true;
-            return;
-        }
-
-        if (_shell.ClosingWarning is { } warning &&
-            MessageBox.Show(
-                warning + "\n\nVẫn đóng Studio?",
-                "Runtime đang chạy",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning) != MessageBoxResult.Yes)
-        {
-            e.Cancel = true;
-            return;
-        }
-
         base.OnClosing(e);
+        if (_readyToClose || e.Cancel) return;
+        e.Cancel = true;
+        if (_confirmingClose) return;
+        _confirmingClose = true;
+        // Thoát OnClosing trước khi gọi Close lần cuối, kể cả khi mọi Task hoàn thành đồng bộ.
+        _ = ConfirmCloseAsync();
+    }
+
+    private async Task ConfirmCloseAsync()
+    {
+        await Task.Yield();
+        try
+        {
+            if (_shell.IsBusy)
+            {
+                MessageBox.Show(this, "Hãy đợi thao tác hiện tại hoàn tất.", "DBI SoftPLC");
+                return;
+            }
+            if (_shell.HasUnsavedChanges)
+            {
+                var result = MessageBox.Show(this, "Lưu các thay đổi trước khi thoát?", "Đóng Studio",
+                    MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+                if (result == MessageBoxResult.Cancel) return;
+                if (result == MessageBoxResult.Yes)
+                {
+                    await _shell.SaveAllCommand.ExecuteAsync(null);
+                    if (_shell.HasUnsavedChanges) return;
+                }
+            }
+            if (_shell.ClosingWarning is { } warning && MessageBox.Show(this, warning + "\n\nVẫn đóng Studio?",
+                "Runtime đang chạy", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                != MessageBoxResult.Yes) return;
+            if (!await _shell.ConfirmCloseWithForcesAsync()) return;
+            IsEnabled = false;
+            await _shell.CloseStudioAsync();
+            _readyToClose = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            IsEnabled = true;
+            MessageBox.Show(this, ex.Message, "Đóng Studio", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally { _confirmingClose = false; }
     }
 }

@@ -9,8 +9,8 @@ public sealed class DeviceCatalogTests
     [Fact]
     public void Catalog_ContainsAllSupportedDriversWithDefaults()
     {
-        Assert.Equal(5, DriverCatalog.All.Count);
-        Assert.Equal("40001", DriverCatalog.Find("Modbus")!.AddressPlaceholder);
+        Assert.Equal(8, DriverCatalog.All.Count);
+        Assert.Equal("HR:0", DriverCatalog.Find("Modbus")!.AddressPlaceholder);
         Assert.Equal("127.0.0.1", DriverCatalog.CreateDefault("Modbus", "PLC_1").Settings["ip"]);
     }
 
@@ -24,6 +24,9 @@ public sealed class DeviceCatalogTests
             ["Simulation"] = Array.Empty<string>(),
             ["Modbus"] = new[] { "ip", "port", "slaveId" },
             ["Delta.PLC"] = new[] { "ip", "port", "slaveId" },
+            ["Siemens"] = new[] { "ip", "rack", "slot" },
+            ["MitsubishiFX5U"] = new[] { "ip", "port" },
+            ["KeyenceKV8000"] = new[] { "ip", "port" },
             ["Omron"] = new[] { "ip", "port" },
             ["FactoryIO"] = new[] { "ip", "port", "slaveId" }
         };
@@ -39,7 +42,7 @@ public sealed class DeviceCatalogTests
     public void RenameDevice_UpdatesAllReferencingTags()
     {
         string root = Path.Combine(Path.GetTempPath(), "dbi-device-" + Guid.NewGuid().ToString("N"));
-        var service = new ProjectService();
+        var service = new ProjectService(new RecentProjectsService(root));
         try
         {
             var result = service.CreateNew(root, "Machine");
@@ -57,7 +60,7 @@ public sealed class DeviceCatalogTests
     public void DeleteDevice_IsBlockedWhenTagsUseIt()
     {
         string root = Path.Combine(Path.GetTempPath(), "dbi-device-" + Guid.NewGuid().ToString("N"));
-        var service = new ProjectService();
+        var service = new ProjectService(new RecentProjectsService(root));
         try
         {
             var result = service.CreateNew(root, "Machine");

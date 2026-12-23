@@ -1,55 +1,46 @@
+using System;
+
 namespace DBI.Controller.SDK.Primitives;
 
-/// <summary>
-/// Timer Off-Delay (TOF): Duy trì tín hiệu bật ngõ ra Q thêm thời gian PtMs (milisecond) sau khi ngắt IN.
-/// </summary>
+/// <summary>Trễ tắt. Cạnh xuống bắt đầu đếm, IN trở lại true sẽ hủy lần đếm.</summary>
 public class Tof
 {
-    private bool _in;
-    private long _offTimeMs;
-
-    public int PtMs { get; set; }
+    private TimerClock _clock;
+    private int _ptMs;
+    public int PtMs
+    {
+        get => _ptMs;
+        set => _ptMs = value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(PtMs));
+    }
     public int EtMs { get; private set; }
     public bool Q { get; private set; }
+    private bool _in;
+    public bool In { get => _in; set => Update(value); }
+    public Tof(int ptMs = 0) => PtMs = ptMs;
 
-    public bool In
-    {
-        get => _in;
-        set => Update(value);
-    }
+    public void Reset() { _in = Q = false; EtMs = 0; }
+    public bool Update(bool inSignal) => Scan(inSignal, null);
+    public bool Update(bool inSignal, int deltaTimeMs) => Scan(inSignal, deltaTimeMs);
 
-    public Tof(int ptMs = 0)
+    private bool Scan(bool inSignal, int? step)
     {
-        PtMs = ptMs;
-    }
-
-    public bool Update(bool inSignal)
-    {
+        TimerClock.ValidateStep(step);
         if (inSignal)
         {
-            _in = true;
-            Q = true;
+            _in = Q = true;
             EtMs = 0;
-            return true;
         }
-
-        if (_in)
+        else if (_in)
         {
             _in = false;
-            _offTimeMs = Environment.TickCount64;
-            EtMs = 0;
-            Q = true;
+            _clock.Start();
+            Q = PtMs > 0;
         }
         else if (Q)
         {
-            long elapsed = Environment.TickCount64 - _offTimeMs;
-            EtMs = (int)Math.Min(elapsed, PtMs);
-            if (EtMs >= PtMs)
-            {
-                Q = false;
-            }
+            EtMs = Math.Min(_clock.Elapsed(step), PtMs);
+            Q = EtMs < PtMs;
         }
-
         return Q;
     }
 }

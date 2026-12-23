@@ -33,6 +33,7 @@ public class ThemeService : IThemeSwitcher
         // thêm cái thứ hai — hai bảng màu cùng lúc thì cái nào thắng phụ thuộc thứ tự, rất khó lần.
         _current = FindTheme();
         IsDark = _current is not null && IsDarkDictionary(_current);
+        if (_current != null) ApplySyntax(_current, IsDark);
     }
 
     public bool IsDark { get; private set; }
@@ -41,11 +42,12 @@ public class ThemeService : IThemeSwitcher
     {
         var next = new ResourceDictionary
         {
-            Source = new Uri(dark ? DarkUri : LightUri, UriKind.Relative)
+            Source = new Uri("/DBI.Controller.Studio;component/" + (dark ? DarkUri : LightUri), UriKind.Relative)
         };
 
         // Cắm cái mới TRƯỚC rồi mới gỡ cái cũ: gỡ trước sẽ có một khoảnh khắc không brush nào
         // phân giải được và WPF vẽ ra cửa sổ trắng nhấp nháy.
+        ApplySyntax(next, dark);
         _target.Insert(0, next);
 
         if (_current is not null) _target.Remove(_current);
@@ -57,6 +59,10 @@ public class ThemeService : IThemeSwitcher
         // brush mới từ resources (IValueConverter thường giữ instance cũ sau swap).
         ThemeVersion.Instance.RaiseAll();
     }
+
+    private static void ApplySyntax(ResourceDictionary theme, bool dark) =>
+        theme["CodeSyntax"] = dark ? StudioSyntaxHighlighting.CSharpDark :
+            ICSharpCode.AvalonEdit.Highlighting.HighlightingManager.Instance.GetDefinition("C#");
 
     private ResourceDictionary? FindTheme() =>
         _target.FirstOrDefault(d => d.Source is not null && IsThemeDictionary(d));

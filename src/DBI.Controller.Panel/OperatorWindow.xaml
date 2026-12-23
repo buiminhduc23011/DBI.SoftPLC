@@ -1,0 +1,331 @@
+<Window x:Class="DBI.Controller.Panel.OperatorWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:trace="clr-namespace:DBI.Controller.Studio.Views"
+        Title="DBI.SoftPLC" Width="1130" Height="782" MinWidth="940" MinHeight="658"
+        Icon="app.ico"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="14"
+        Background="#0E131D" Foreground="#E9EFF8" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display" PreviewKeyDown="HandleKey" Closing="ClosingWindow">
+    <Window.Resources>
+        <SolidColorBrush x:Key="WindowBg" Color="#0E131D"/>
+        <SolidColorBrush x:Key="TextSecondary" Color="#ACBBD1"/>
+        <SolidColorBrush x:Key="BorderColor" Color="#2B394E"/>
+        <SolidColorBrush x:Key="SignalBlue" Color="#8BB2FF"/>
+        <SolidColorBrush x:Key="SignalTeal" Color="#53DFCA"/>
+        <SolidColorBrush x:Key="Warning" Color="#F7BC6F"/>
+        <SolidColorBrush x:Key="Error" Color="#FF909F"/>
+        <BooleanToVisibilityConverter x:Key="ShowIf"/>
+        <Style x:Key="Surface" TargetType="Border">
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Background" Value="#171F2E"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderColor}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style x:Key="Small" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="Number" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="26"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Foreground" Value="#E4ECF8"/>
+            <Setter Property="Background" Value="#202C40"/>
+            <Setter Property="BorderBrush" Value="#34435C"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="6"
+                                Padding="{TemplateBinding Padding}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="#B3D1FF"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value="0.72"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="White"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.41"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type TabItem}">
+                        <Border x:Name="Tab" BorderThickness="0,0,0,3" BorderBrush="Transparent" Padding="16,12">
+                            <ContentPresenter ContentSource="Header"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Tab" Property="Background" Value="#1C2637"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Setter TargetName="Tab" Property="BorderBrush" Value="#648AFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="TabControl">
+            <Setter Property="Foreground" Value="#E9EFF8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type TabControl}">
+                        <DockPanel>
+                            <Border BorderBrush="#273549" BorderThickness="0,0,0,1" DockPanel.Dock="Top">
+                                <TabPanel IsItemsHost="True" HorizontalAlignment="Left" Margin="0,0,0,-1"/>
+                            </Border>
+                            <ContentPresenter ContentSource="SelectedContent" Margin="0,15,0,0" />
+                        </DockPanel>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="DataGrid">
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="CanUserAddRows" Value="False"/>
+            <Setter Property="CanUserResizeRows" Value="False"/>
+            <Setter Property="CanUserReorderColumns" Value="False"/>
+            <Setter Property="CanUserSortColumns" Value="False"/>
+            <Setter Property="AutoGenerateColumns" Value="False"/>
+            <Setter Property="HeadersVisibility" Value="Column"/>
+            <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+            <Setter Property="HorizontalGridLinesBrush" Value="#273346"/>
+            <Setter Property="Background" Value="#171F2E"/>
+            <Setter Property="RowBackground" Value="#171F2E"/>
+            <Setter Property="Foreground" Value="#DFE8F7"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="RowHeight" Value="40"/>
+            <Setter Property="ColumnHeaderHeight" Value="35"/>
+            <Setter Property="SelectionMode" Value="Single"/>
+        </Style>
+        <Style TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#202A3B"/>
+            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style TargetType="DataGridCell">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DataGridCell">
+                        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#273B59"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Trim" TargetType="TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel Background="{StaticResource WindowBg}">
+        <Border DockPanel.Dock="Top" BorderThickness="0,0,0,1" BorderBrush="#253246" Background="#131A27" Padding="24,8">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Margin="14,0,0,0" Click="ToggleKiosk" ToolTip="Toàn màn hình (F11) • Esc để thoát"
+                        FontFamily="Segoe MDL2 Assets" Content="&#xE740;" Padding="10" Background="Transparent"/>
+                <TextBlock DockPanel.Dock="Right" x:Name="Clock" FontFamily="Consolas" FontSize="15" VerticalAlignment="Center" Margin="18,0,0,0"/>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                    <Ellipse x:Name="ConnectionDot" Fill="#8595AD" Width="8" Height="8" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="Connection" Text="Đang kết nối" Margin="8,0,0,0" Style="{StaticResource Small}"/>
+                </StackPanel>
+                <TextBlock Text="Vận hành tại máy" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold"/>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="#273447" Background="#131A27" Padding="24,10">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Thoát Runtime" x:Name="ExitButton" Click="ShutdownRuntime" FontSize="12" Padding="11,5" Margin="9,0,0,0"/>
+                <Button DockPanel.Dock="Right" Content="Thư mục dữ liệu" x:Name="FolderButton" Click="ShowFolder" FontSize="12" Padding="11,5"/>
+                <TextBlock x:Name="Footer" Style="{StaticResource Small}" Margin="0,0,10,0"/>
+            </DockPanel>
+        </Border>
+        <Grid Margin="24,19,24,16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="ReconnectButton" Content="Kết nối lại" Click="Reconnect" Margin="0,0,10,0" Visibility="Collapsed"/>
+                    <Button x:Name="StartButton" Background="#124237" Foreground="#76EFCD" BorderBrush="#206954" Click="Run" Padding="20,11" MinWidth="96">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE768;" VerticalAlignment="Center"/><TextBlock Text=" RUN" FontWeight="Bold"/></StackPanel>
+                    </Button>
+                    <Button x:Name="StopButton" Background="#632337" Foreground="#FFE7E9" BorderBrush="#AE4255" Click="Stop" Margin="9,0" Padding="20,11" MinWidth="96">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE71A;" VerticalAlignment="Center"/><TextBlock Text=" STOP" FontWeight="Bold"/></StackPanel>
+                    </Button>
+                    <Button x:Name="ResetButton" Click="Reset" Content="Reset lỗi" Padding="17,11"/>
+                </StackPanel>
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,5">
+                        <Border x:Name="StateBadge" DockPanel.Dock="Left" CornerRadius="5" VerticalAlignment="Center" Background="#2B394E" Padding="11,5" Margin="0,3,13,0">
+                            <TextBlock x:Name="StateLabel" Text="OFFLINE" FontWeight="Bold" FontSize="14"/>
+                        </Border>
+                        <TextBlock x:Name="ProjectName" FontWeight="SemiBold" FontSize="27" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
+                    </DockPanel>
+                    <TextBlock x:Name="Identity" Style="{StaticResource Small}"/>
+                </StackPanel>
+            </DockPanel>
+            <Border Grid.Row="1" x:Name="WarningBox" Margin="0,12,0,0" Padding="14,9" CornerRadius="6" Visibility="Collapsed" Background="#3B2B21">
+                <TextBlock x:Name="Alert" TextWrapping="Wrap" MaxHeight="84" TextTrimming="CharacterEllipsis" Foreground="#FFD394"/>
+            </Border>
+            <UniformGrid Columns="5" Grid.Row="2" Margin="0,18,0,8">
+                <Border Style="{StaticResource Surface}" Padding="15,11" Margin="0,0,8,0">
+                    <StackPanel><TextBlock Text="Chu kỳ đặt" Style="{StaticResource Small}"/><TextBlock x:Name="Period" Style="{StaticResource Number}"/></StackPanel>
+                </Border>
+                <Border Style="{StaticResource Surface}" Padding="15,11" Margin="0,0,8,0">
+                    <StackPanel><TextBlock Text="Quét gần nhất · ms" Style="{StaticResource Small}"/><TextBlock x:Name="Scan" Foreground="{StaticResource SignalBlue}" Style="{StaticResource Number}"/></StackPanel>
+                </Border>
+                <Border Style="{StaticResource Surface}" Padding="15,11" Margin="0,0,8,0">
+                    <StackPanel><TextBlock Text="Jitter · ms" Style="{StaticResource Small}"/><TextBlock x:Name="Jitter" Foreground="{StaticResource SignalTeal}" Style="{StaticResource Number}"/></StackPanel>
+                </Border>
+                <Border Style="{StaticResource Surface}" Padding="15,11" Margin="0,0,8,0">
+                    <StackPanel><TextBlock Text="Số vòng quét" Style="{StaticResource Small}"/><TextBlock x:Name="Cycles" Style="{StaticResource Number}"/></StackPanel>
+                </Border>
+                <Border Style="{StaticResource Surface}" Padding="15,11">
+                    <StackPanel><TextBlock Text="Đang Force" Style="{StaticResource Small}"/><TextBlock x:Name="Forces" Style="{StaticResource Number}"/></StackPanel>
+                </Border>
+            </UniformGrid>
+            <TabControl Grid.Row="3" x:Name="Pages" SelectionChanged="ChangedPage">
+                <TabItem Header="Tổng quan">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="305"/></Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource Surface}" Margin="0,0,14,0" Padding="16">
+                            <DockPanel>
+                                <DockPanel DockPanel.Dock="Top">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Rectangle Fill="{StaticResource SignalBlue}" Width="17" Height="3"/>
+                                        <TextBlock Text=" Scan" Margin="3,0,12,0" Style="{StaticResource Small}"/>
+                                        <Rectangle Fill="{StaticResource SignalTeal}" Width="17" Height="3"/>
+                                        <TextBlock Text=" Jitter" Margin="3,0,0,0" Style="{StaticResource Small}"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Thời gian quét (ms)" Style="{StaticResource Heading}"/>
+                                </DockPanel>
+                                <Border DockPanel.Dock="Bottom" BorderBrush="#2E3B51" BorderThickness="0,1,0,0" Padding="0,13,0,0">
+                                    <WrapPanel>
+                                        <TextBlock x:Name="Peaks" Style="{StaticResource Small}" Margin="0,0,16,0"/>
+                                        <TextBlock x:Name="Late" Style="{StaticResource Small}"/>
+                                    </WrapPanel>
+                                </Border>
+                                <trace:CycleTrace x:Name="Chart" Margin="0,14"/>
+                            </DockPanel>
+                        </Border>
+                        <Border Grid.Column="1" Style="{StaticResource Surface}" Padding="16">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Cấu hình vận hành" Style="{StaticResource Heading}"/>
+                                <StackPanel Grid.Row="1" Margin="0,13,0,13">
+                                    <DockPanel Margin="0,4"><TextBlock Text="Watchdog" Style="{StaticResource Small}"/><TextBlock x:Name="Watchdog" HorizontalAlignment="Right"/></DockPanel>
+                                    <DockPanel Margin="0,4"><TextBlock Text="Thời hạn I/O" Style="{StaticResource Small}"/><TextBlock x:Name="IoLimit" HorizontalAlignment="Right"/></DockPanel>
+                                    <DockPanel Margin="0,4"><TextBlock Text="Tự chạy lại" Style="{StaticResource Small}"/><TextBlock x:Name="AutoRun" HorizontalAlignment="Right"/></DockPanel>
+                                    <DockPanel Margin="0,4"><TextBlock Text="Thiết bị kết nối" Style="{StaticResource Small}"/><TextBlock x:Name="Health" HorizontalAlignment="Right"/></DockPanel>
+                                </StackPanel>
+                                <Border BorderBrush="#2E3B51" BorderThickness="0,1,0,0" Padding="0,12,0,10" Grid.Row="2"><TextBlock Text="Sự kiện gần đây" Style="{StaticResource Heading}"/></Border>
+                                <Border Grid.Row="3" ClipToBounds="True">
+                                    <ItemsControl x:Name="Recent">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="0,0,6,11">
+                                                    <TextBlock FontSize="12" Foreground="{StaticResource SignalBlue}" Text="{Binding Label}"/>
+                                                    <TextBlock FontSize="13" Text="{Binding Message}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="40" ToolTip="{Binding Message}"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </TabItem>
+                <TabItem Header="Tín hiệu">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                            <Button x:Name="NextButton" Click="NextPage" DockPanel.Dock="Right" Content="Sau" Padding="12,6"/>
+                            <Button x:Name="PreviousButton" Click="PreviousPage" DockPanel.Dock="Right" Content="Trước" Padding="12,6" Margin="10,0,6,0"/>
+                            <TextBlock x:Name="PageLabel" DockPanel.Dock="Right" Style="{StaticResource Small}"/>
+                            <TextBox x:Name="Filter" Width="225" MaxLength="128" Padding="10,6" Background="#171F2E" Foreground="#E4ECF8"
+                                     BorderBrush="{StaticResource BorderColor}" CaretBrush="White" ToolTip="Lọc theo tên tag" TextChanged="FilterChanged"/>
+                            <TextBlock Text="Lọc theo tên tag" Margin="12,0" Style="{StaticResource Small}"/>
+                        </DockPanel>
+                        <DataGrid x:Name="TagTable">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Tag" Binding="{Binding Name}" ElementStyle="{StaticResource Trim}" Width="2*"/>
+                                <DataGridTextColumn Header="Kiểu" Binding="{Binding Kind}" Width="80"/>
+                                <DataGridTextColumn Header="Hướng" Binding="{Binding Direction}" Width="95"/>
+                                <DataGridTextColumn Header="Thiết bị" Binding="{Binding Device}" ElementStyle="{StaticResource Trim}" Width="*"/>
+                                <DataGridTextColumn Header="Địa chỉ" Binding="{Binding Address}" ElementStyle="{StaticResource Trim}" Width="*"/>
+                                <DataGridTextColumn Header="Giá trị" Binding="{Binding Display}" FontWeight="SemiBold" Width="120"/>
+                                <DataGridTextColumn Header="Force" Binding="{Binding Force}" Foreground="{StaticResource Warning}" Width="70"/>
+                                <DataGridTemplateColumn Header="Mô phỏng" Width="135">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Button Content="Đổi mức" Padding="11,4" HorizontalAlignment="Left" Click="ToggleSignal" IsEnabled="{Binding Enabled}"
+                                                    Visibility="{Binding CanSimulate, Converter={StaticResource ShowIf}}"/>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </TabItem>
+                <TabItem Header="Thiết bị">
+                    <DataGrid x:Name="DeviceTable">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Thiết bị" Binding="{Binding DriverId}" ElementStyle="{StaticResource Trim}" Width="*"/>
+                            <DataGridTextColumn Header="Kết nối" Binding="{Binding State}" Width="147"/>
+                            <DataGridTextColumn Header="Tuổi dữ liệu (ms)" Binding="{Binding AgeMs,StringFormat={}{0:F1},TargetNullValue=—}" Width="125"/>
+                            <DataGridTextColumn Header="Số lần trao đổi" Binding="{Binding Exchanges}" Width="135"/>
+                            <DataGridTextColumn Header="Thời gian (ms)" Binding="{Binding DurationMs,StringFormat={}{0:F2},TargetNullValue=—}" Width="120"/>
+                            <DataGridTextColumn Header="Lỗi gần nhất" Binding="{Binding LastError,TargetNullValue=—}" ElementStyle="{StaticResource Trim}" Width="2*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+                <TabItem Header="Nhật ký">
+                    <DataGrid x:Name="EventTable">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Thời điểm" Binding="{Binding Stamp}" Width="170"/>
+                            <DataGridTextColumn Header="Mức" Binding="{Binding Level}" Width="100"/>
+                            <DataGridTextColumn Header="Sự kiện" Binding="{Binding Action}" Width="150"/>
+                            <DataGridTextColumn Header="Chi tiết" Binding="{Binding Message}" ElementStyle="{StaticResource Trim}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+            </TabControl>
+        </Grid>
+    </DockPanel>
+</Window>

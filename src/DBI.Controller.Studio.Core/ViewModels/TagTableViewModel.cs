@@ -62,8 +62,13 @@ public sealed class TagRowViewModel : ObservableObject, INotifyDataErrorInfo
                 OnPropertyChanged(nameof(Device));
                 OnPropertyChanged(nameof(Address));
             }
-
+            else
+            {
+                _tag.Retain = false;
+                OnPropertyChanged(nameof(Retain));
+            }
             OnPropertyChanged();
+            OnPropertyChanged(nameof(IsMemory));
             OnPropertyChanged(nameof(IsDeviceEnabled));
             _changed();
         }
@@ -105,7 +110,20 @@ public sealed class TagRowViewModel : ObservableObject, INotifyDataErrorInfo
         }
     }
 
-    public bool IsDeviceEnabled => Direction != TagDirection.Memory;
+    public bool IsMemory => Direction == TagDirection.Memory;
+    public bool IsDeviceEnabled => !IsMemory;
+
+    public bool Retain
+    {
+        get => _tag.Retain;
+        set
+        {
+            if (_tag.Retain == value || value && !IsMemory) return;
+            _tag.Retain = value;
+            OnPropertyChanged();
+            _changed();
+        }
+    }
     public bool HasErrors => _errors.Count > 0;
     public event EventHandler<DataErrorsChangedEventArgs>? ErrorsChanged;
 
@@ -126,35 +144,77 @@ public sealed class TagRowViewModel : ObservableObject, INotifyDataErrorInfo
 
     private void ReplaceErrors(string propertyName, IReadOnlyList<string> messages)
     {
-        if (messages.Count == 0) _errors.Remove(propertyName);
-        else _errors[propertyName] = messages.ToList();
+        if (messages.Count == 0 && !_errors.Remove(propertyName)) return;
+        if (messages.Count > 0 && _errors.TryGetValue(propertyName, out var prior) && prior.SequenceEqual(messages)) return;
+        if (messages.Count > 0) _errors[propertyName] = messages.ToList();
 
         ErrorsChanged?.Invoke(this, new DataErrorsChangedEventArgs(propertyName));
         OnPropertyChanged(nameof(HasErrors));
     }
 }
 
-public sealed partial class TagTableViewModel : DocumentViewModelBase
+public sealed partial class TagTableViewModel : DocumentViewModelBase, IDisposable
 {
     private readonly DbiProject _project;
     private readonly TagTable _table;
     private readonly IoCodeGenerator _generator;
+    private readonly IUserPrompt? _prompt;
+    private bool _disposed;
+    private List<Tag> _savedTags = [];
 
-    public TagTableViewModel(DbiProject project, TagTable table, IoCodeGenerator generator)
-        : base(ContentIdFor(table), table.Name)
+    private Dictionary<Tag, string> _originalNames = [];
+
+    internal IEnumerable<(string OldName, string NewName)> PendingRenames =>
+        _table.Tags.Where(t => _originalNames.TryGetValue(t, out var saved) && saved != t.Name &&
+            !string.IsNullOrWhiteSpace(t.Name) && !string.IsNullOrWhiteSpace(saved))
+            .Select(t => (_originalNames[t], t.Name));
+
+    internal override void OnProjectSaved()
+    {
+        if (IsDirty) CsvNotice = "";
+        IsDirty = false;
+        _originalNames = _table.Tags.ToDictionary(t => t, t => t.Name);
+        _savedTags = _table.Tags.Select(t => new Tag { Name = t.Name, DataType = t.DataType,
+            Direction = t.Direction, Address = t.Address, Device = t.Device, Retain = t.Retain, Comment = t.Comment }).ToList();
+    }
+
+    public override void DiscardChanges() => _table.Tags = _savedTags;
+
+    public void Retitle()
+    {
+        BaseTitle = $"Tags · {_table.Name}";
+        ContentId = ContentIdFor(_table);
+    }
+
+    internal void RefreshDevices()
+    {
+        var names = _project.Devices.Select(d => d.Name).ToList();
+        if (!AvailableDevices.SequenceEqual(names))
+        {
+            AvailableDevices.Clear();
+            foreach (var name in names) AvailableDevices.Add(name);
+        }
+        Revalidate();
+    }
+
+    public TagTableViewModel(DbiProject project, TagTable table, IoCodeGenerator generator, IUserPrompt? prompt = null)
+        : base(ContentIdFor(table), $"Tags · {table.Name}")
     {
         _project = project;
         _table = table;
         _generator = generator;
+        _prompt = prompt;
+        OnProjectSaved();
 
         Rows = new ObservableCollection<TagRowViewModel>(
             table.Tags.Select(t => new TagRowViewModel(project, t, OnRowsChanged)));
 
         AvailableDevices = new ObservableCollection<string>(_project.Devices.Select(d => d.Name));
+        RefreshFilter();
         Revalidate();
     }
 
-    public ObservableCollection<TagRowViewModel> Rows { get; }
+    public ObservableCollection<TagRowViewModel> Rows { get; private set; }
     public ObservableCollection<string> AvailableDevices { get; }
     public IReadOnlyList<TagDataType> DataTypes { get; } = Enum.GetValues<TagDataType>();
     public IReadOnlyList<TagDirection> Directions { get; } = Enum.GetValues<TagDirection>();
@@ -199,6 +259,7 @@ public sealed partial class TagTableViewModel : DocumentViewModelBase
         _table.Tags.Add(tag);
         var row = new TagRowViewModel(_project, tag, OnRowsChanged);
         Rows.Add(row);
+        Filter = "";
         SelectedRow = row;
         OnRowsChanged();
     }
@@ -210,7 +271,8 @@ public sealed partial class TagTableViewModel : DocumentViewModelBase
 
         _table.Tags.Remove(SelectedRow.Tag);
         Rows.Remove(SelectedRow);
-        SelectedRow = Rows.LastOrDefault();
+        RefreshFilter();
+        SelectedRow = VisibleRows.LastOrDefault();
         OnRowsChanged();
     }
 
@@ -225,6 +287,7 @@ public sealed partial class TagTableViewModel : DocumentViewModelBase
 
         if (SelectedRow is { } target)
         {
+            if (target.IsMemory) return "Đổi hướng tag Memory thành Input hoặc Output trước khi gán thiết bị.";
             if (target.DataType != dataType)
                 return $"Không khớp kiểu: {item.DataType} ≠ {target.DataType}";
 
@@ -250,6 +313,7 @@ public sealed partial class TagTableViewModel : DocumentViewModelBase
         _table.Tags.Add(tag);
         var row = new TagRowViewModel(_project, tag, OnRowsChanged);
         Rows.Add(row);
+        Filter = "";
         SelectedRow = row;
         OnRowsChanged();
         return null;
@@ -270,7 +334,6 @@ public sealed partial class TagTableViewModel : DocumentViewModelBase
     {
         var result = _generator.WriteIfChanged(_project);
         GeneratedCodeChanged?.Invoke(this, result);
-        IsDirty = false;
         return Task.CompletedTask;
     }
 
@@ -278,14 +341,18 @@ public sealed partial class TagTableViewModel : DocumentViewModelBase
     {
         _project.IsDirty = true;
         IsDirty = true;
+        CsvNotice = "";
+        OnPropertyChanged(nameof(CountLabel));
         Revalidate();
     }
 
     private void Revalidate()
     {
-        foreach (var row in Rows)
-            row.ApplyErrors(TagValidationService.ValidateFieldErrors(_project, row.Tag));
-
-        ValidationIssuesChanged?.Invoke(this, TagValidationService.ValidateProject(_project));
+        var rows = Rows.ToDictionary(row => row.Tag);
+        var issues = TagValidationService.ValidateProject(_project, (tag, errors) =>
+        {
+            if (rows.TryGetValue(tag, out var row)) row.ApplyErrors(errors);
+        });
+        ValidationIssuesChanged?.Invoke(this, issues);
     }
 }

@@ -54,6 +54,7 @@ public sealed class StudioRoslynWorkspace
 
             if (project is null)
             {
+                _workspace?.Dispose();
                 _workspace = null;
                 _projectId = null;
                 RaiseChanged();
@@ -65,7 +66,7 @@ public sealed class StudioRoslynWorkspace
             foreach (var file in EnumerateProjectFiles(project))
                 _documents[file.AbsolutePath] = file.Text;
 
-            foreach (var file in EnumerateSdkSourceFiles())
+            foreach (var file in ControllerCompilation.Sources)
                 _documents[file.AbsolutePath] = file.Text;
 
             RebuildWorkspace();
@@ -78,8 +79,7 @@ public sealed class StudioRoslynWorkspace
         {
             if (_project is null) return;
 
-            _documents[Normalize(path)] = text;
-            RebuildWorkspace();
+            UpdateSource(Normalize(path), text);
         }
     }
 
@@ -90,8 +90,7 @@ public sealed class StudioRoslynWorkspace
             if (_project is null) return;
 
             string generatedPath = Path.Combine(_project.ProjectDirectory, ProjectService.GeneratedFolder, IoCodeGenerator.GeneratedFileName);
-            _documents[Normalize(generatedPath)] = generated;
-            RebuildWorkspace();
+            UpdateSource(Normalize(generatedPath), generated);
         }
     }
 
@@ -139,10 +138,10 @@ public sealed class StudioRoslynWorkspace
                 _project.Name,
                 _project.Name,
                 LanguageNames.CSharp,
-                compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
-                parseOptions: new CSharpParseOptions(LanguageVersion.Preview),
+                compilationOptions: ControllerCompilation.Options,
+                parseOptions: ControllerCompilation.ParseOptions,
                 documents: docInfos,
-                metadataReferences: BuildMetadataReferences());
+                metadataReferences: ControllerCompilation.References);
 
             var solution = workspace.CurrentSolution;
             foreach (var projectId in solution.ProjectIds)
@@ -186,6 +185,19 @@ public sealed class StudioRoslynWorkspace
         }
     }
 
+    private void UpdateSource(string path, string text)
+    {
+        if (_documents.TryGetValue(path, out var previous) && previous == text) return;
+        _documents[path] = text;
+        if (_workspace is not null && _workspace.CurrentSolution.GetDocumentIdsWithFilePath(path).FirstOrDefault() is { } id
+            && _workspace.TryApplyChanges(_workspace.CurrentSolution.WithDocumentText(id, SourceText.From(text))))
+        {
+            RaiseChanged();
+            return;
+        }
+        RebuildWorkspace();
+    }
+
     private void RebuildWorkspace()
     {
         if (_project is null || _projectId is null)
@@ -195,6 +207,7 @@ public sealed class StudioRoslynWorkspace
             return;
         }
 
+        _workspace?.Dispose();
         _workspace = new AdhocWorkspace();
         ApplyToWorkspace(_workspace);
         RaiseChanged();
@@ -212,7 +225,7 @@ public sealed class StudioRoslynWorkspace
 
         return compilation.GetDiagnostics()
             .Where(d => d.Severity != DiagnosticSeverity.Hidden)
-            .Select(MapDiagnostic)
+            .Select(ControllerCompilation.MapDiagnostic)
             .ToList();
     }
 
@@ -220,11 +233,11 @@ public sealed class StudioRoslynWorkspace
     {
         foreach (var block in project.Blocks)
         {
-            string absolutePath = Path.GetFullPath(Path.Combine(project.ProjectDirectory, block.FileName.Replace('/', Path.DirectorySeparatorChar)));
+            string absolutePath = Normalize(Path.Combine(project.ProjectDirectory, block.FileName.Replace('/', Path.DirectorySeparatorChar)));
             yield return new StudioSourceFile(absolutePath, File.Exists(absolutePath) ? File.ReadAllText(absolutePath) : string.Empty);
         }
 
-        string generatedPath = Path.GetFullPath(Path.Combine(project.ProjectDirectory, ProjectService.GeneratedFolder, IoCodeGenerator.GeneratedFileName));
+        string generatedPath = Normalize(Path.Combine(project.ProjectDirectory, ProjectService.GeneratedFolder, IoCodeGenerator.GeneratedFileName));
         if (File.Exists(generatedPath))
             yield return new StudioSourceFile(generatedPath, File.ReadAllText(generatedPath));
     }
@@ -233,100 +246,6 @@ public sealed class StudioRoslynWorkspace
     {
         foreach (var doc in _documents)
             yield return new StudioSourceFile(doc.Key, doc.Value);
-    }
-
-    private static IEnumerable<StudioSourceFile> EnumerateSdkSourceFiles()
-    {
-        yield return new StudioSourceFile(
-            "global_usings.g.cs",
-            """
-            global using global::System;
-            global using global::System.Collections.Generic;
-            global using global::System.IO;
-            global using global::System.Linq;
-            global using global::System.Threading;
-            global using global::System.Threading.Tasks;
-            """);
-
-        string root = FindSdkSourceRoot();
-        string[] files =
-        {
-            "ControllerProgram.cs",
-            Path.Combine("IO", "IOContainer.cs"),
-            Path.Combine("Primitives", "Counter.cs"),
-            Path.Combine("Primitives", "RisingEdge.cs"),
-            Path.Combine("Primitives", "Tof.cs"),
-            Path.Combine("Primitives", "Ton.cs"),
-            Path.Combine("Primitives", "Tp.cs")
-        };
-
-        foreach (string relative in files)
-        {
-            string path = Path.Combine(root, relative);
-            if (File.Exists(path))
-                yield return new StudioSourceFile(path, File.ReadAllText(path));
-        }
-    }
-
-    private static string FindSdkSourceRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null)
-        {
-            string candidate = Path.Combine(directory.FullName, "src", "DBI.Controller.SDK");
-            if (Directory.Exists(candidate)) return candidate;
-            directory = directory.Parent;
-        }
-
-        throw new DirectoryNotFoundException("Không tìm thấy source DBI.Controller.SDK cho IntelliSense.");
-    }
-
-    private static IEnumerable<MetadataReference> BuildMetadataReferences()
-    {
-        var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            typeof(object).Assembly.Location,
-            typeof(Console).Assembly.Location,
-            typeof(Enumerable).Assembly.Location,
-            typeof(CodeBlock).Assembly.Location
-        };
-
-        string? trustedPlatformAssemblies = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string;
-        if (!string.IsNullOrWhiteSpace(trustedPlatformAssemblies))
-        {
-            foreach (string path in trustedPlatformAssemblies.Split(Path.PathSeparator))
-            {
-                // Không nạp lại DBI.Controller.SDK.dll vì mã nguồn SDK đã được nạp trực tiếp qua EnumerateSdkSourceFiles
-                if (Path.GetFileName(path).Equals("DBI.Controller.SDK.dll", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                references.Add(path);
-            }
-        }
-
-        return references
-            .Where(File.Exists)
-            .Select(path => MetadataReference.CreateFromFile(path))
-            .ToList();
-    }
-
-    private static CompileDiagnostic MapDiagnostic(Diagnostic diagnostic)
-    {
-        var span = diagnostic.Location.GetLineSpan();
-        string filePath = string.IsNullOrWhiteSpace(span.Path) ? "(generated)" : span.Path.Replace('\\', '/');
-
-        return new CompileDiagnostic(
-            diagnostic.Id,
-            diagnostic.Severity switch
-            {
-                DiagnosticSeverity.Error => CompileDiagnosticSeverity.Error,
-                DiagnosticSeverity.Warning => CompileDiagnosticSeverity.Warning,
-                _ => CompileDiagnosticSeverity.Info
-            },
-            diagnostic.GetMessage(),
-            filePath,
-            span.StartLinePosition.Line + 1,
-            span.StartLinePosition.Character + 1);
     }
 
     private static string Normalize(string path) => Path.GetFullPath(path).Replace('\\', '/');

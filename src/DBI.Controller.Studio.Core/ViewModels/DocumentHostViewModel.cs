@@ -25,6 +25,10 @@ public partial class DocumentHostViewModel : ObservableObject
     [ObservableProperty]
     private DocumentViewModelBase? _activeDocument;
 
+    public Func<bool>? CanWrite { get; init; }
+
+    public event EventHandler? ChangesDiscarded;
+    public bool HasProgramChanges => Documents.Any(d => d.IsDirty && d is not WatchTableViewModel);
     public bool HasUnsavedChanges => Documents.Any(d => d.IsDirty);
 
     /// <summary>Phát khi cần ghi chú vào Inspector — shell nối vào.</summary>
@@ -72,7 +76,7 @@ public partial class DocumentHostViewModel : ObservableObject
             return opened;
         }
 
-        var editor = new TagTableViewModel(project, table, generator);
+        var editor = new TagTableViewModel(project, table, generator, _prompt);
         Documents.Add(editor);
         ActiveDocument = editor;
         return editor;
@@ -105,6 +109,10 @@ public partial class DocumentHostViewModel : ObservableObject
         }
 
         var document = new DeviceConfigurationViewModel(project, projects, runtime, prompt);
+        document.DevicesChanged += (_, _) =>
+        {
+            foreach (var table in Documents.OfType<TagTableViewModel>()) table.RefreshDevices();
+        };
         Documents.Add(document);
         ActiveDocument = document;
         return document;
@@ -114,7 +122,7 @@ public partial class DocumentHostViewModel : ObservableObject
     {
         if (Documents.FirstOrDefault(d => d.ContentId == $"Watch:{table.Name}") is WatchTableViewModel opened)
         { ActiveDocument = opened; return opened; }
-        var document = new WatchTableViewModel(project, table, runtime, projects);
+        var document = new WatchTableViewModel(project, table, runtime, projects) { CanWrite = CanWrite, Prompt = _prompt };
         document.Notice += (s, n) => Notice?.Invoke(this, n);
         Documents.Add(document); ActiveDocument = document;
         _ = document.RefreshForcesAsync(); // force có thể đã tồn tại trước khi bảng được mở
@@ -129,7 +137,7 @@ public partial class DocumentHostViewModel : ObservableObject
             _ = opened.RefreshCommand.ExecuteAsync(null);
             return opened;
         }
-        var document = new ForceTableViewModel(runtime, _prompt, project);
+        var document = new ForceTableViewModel(runtime, _prompt, project) { CanWrite = CanWrite };
         Documents.Add(document); ActiveDocument = document;
         _ = document.RefreshCommand.ExecuteAsync(null);
         return document;
@@ -139,23 +147,25 @@ public partial class DocumentHostViewModel : ObservableObject
     /// <returns><c>false</c> nếu người dùng huỷ.</returns>
     public bool Close(DocumentViewModelBase? document)
     {
-        if (document is null || !document.CanClose) return false;
-
-        if (document.IsDirty &&
-            !_prompt.Confirm($"'{document.Title}' có thay đổi chưa lưu. Đóng và bỏ thay đổi?", "Đóng tab"))
-        {
-            return false;
-        }
-
-        Documents.Remove(document);
-
-        if (document is IDisposable disposable)
-            disposable.Dispose();
-
-        if (ReferenceEquals(ActiveDocument, document))
-            ActiveDocument = Documents.LastOrDefault();
-
+        if (document == null || !ConfirmClose(document)) return false;
+        RemoveClosed(document);
         return true;
+    }
+
+    public bool ConfirmClose(DocumentViewModelBase document) =>
+        document.CanClose && (!document.IsDirty || _prompt.Confirm(
+            $"'{document.Title}' có thay đổi chưa lưu. Đóng và bỏ thay đổi?", "Đóng tab"));
+
+    public void RemoveClosed(DocumentViewModelBase document)
+    {
+        if (!Documents.Remove(document)) return;
+        if (document.IsDirty)
+        {
+            document.DiscardChanges();
+            ChangesDiscarded?.Invoke(this, EventArgs.Empty);
+        }
+        if (document is IDisposable disposable) disposable.Dispose();
+        if (ReferenceEquals(ActiveDocument, document)) ActiveDocument = Documents.LastOrDefault();
     }
 
     public void CloseAll()
@@ -166,10 +176,13 @@ public partial class DocumentHostViewModel : ObservableObject
         ActiveDocument = null;
     }
 
-    public async Task SaveDirtyAsync()
+    internal async Task SaveSourcesAsync()
     {
-        foreach (var document in Documents.Where(d => d.IsDirty).ToList())
-            await document.SaveAsync();
+        var editors = Documents.OfType<CodeEditorViewModel>().ToList();
+        foreach (var code in editors) code.RequireUnchanged();
+        foreach (var code in editors.Where(c => c.IsDirty)) await code.SaveAsync();
+        if (Documents.OfType<CodeEditorViewModel>().Any(c => c.IsDirty))
+            throw new InvalidOperationException("Mã nguồn đã thay đổi trong khi lưu. Hãy lưu lại.");
     }
 
     public DocumentViewModelBase? Find(string contentId) =>

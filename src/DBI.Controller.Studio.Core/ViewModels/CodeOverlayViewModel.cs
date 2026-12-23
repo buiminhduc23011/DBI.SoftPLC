@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DBI.Controller.Protocol;
 using DBI.Controller.Studio.Core.Services;
@@ -21,15 +20,32 @@ public sealed partial class CodeOverlayViewModel : ObservableObject, IDisposable
 {
     private readonly LiveCodeOverlayService _overlay;
     private readonly IRuntimeClient _runtime;
-    private readonly ConcurrentDictionary<string, byte> _subscribed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly TagSubscription _subscribed;
     private IReadOnlyList<CodeTagReference> _references = Array.Empty<CodeTagReference>();
     private bool _disposed;
+    private bool _matches = true;
+
+    internal void SetProgramMatch(bool matches, bool reset = false)
+    {
+        if (_matches == matches && !reset) return;
+        _matches = matches;
+        if (!matches || reset)
+        {
+            if (!matches) _subscribed.Set([]);
+            _overlay.Clear();
+            Markers = [];
+            MarkersChanged?.Invoke(this, EventArgs.Empty);
+        }
+        if (matches && Monitoring) Resubscribe();
+    }
 
     public CodeOverlayViewModel(LiveCodeOverlayService overlay, IRuntimeClient runtime)
     {
         _overlay = overlay;
         _runtime = runtime;
+        _subscribed = new TagSubscription(runtime);
         _runtime.TagValueChanged += OnTagValueChanged;
+        _runtime.StateChanged += OnConnection;
     }
 
     /// <summary>Monitoring bật/tắt. Bật → subscribe tag trong file; tắt → dọn sạch.</summary>
@@ -42,11 +58,11 @@ public sealed partial class CodeOverlayViewModel : ObservableObject, IDisposable
 
         if (value)
         {
-            ResubscribeAsync();
+            Resubscribe();
         }
         else
         {
-            UnsubscribeAll();
+            _subscribed.Set([]);
             _overlay.Clear();
             Markers = Array.Empty<OverlayMarker>();
         }
@@ -58,18 +74,18 @@ public sealed partial class CodeOverlayViewModel : ObservableObject, IDisposable
     /// <summary>Phát khi marker đổi — View vẽ lại đúng lúc.</summary>
     public event EventHandler? MarkersChanged;
 
-    /// <summary>Phân tích lại nguồn khi file đổi (Task 13.2). Regex IO.\w — phương án lùi được chấp nhận.</summary>
+    /// <summary>Phân tích lại nguồn khi file đổi (Task 13.2).</summary>
     public void UpdateSource(string source)
     {
         if (_disposed) return;
         _references = _overlay.Analyze(source);
-        if (Monitoring) ResubscribeAsync();
+        if (Monitoring) Resubscribe();
     }
 
     /// <summary>Cập nhật marker cho vùng nhìn thấy (Task 13.3 — chỉ subscribe/vẽ vùng thấy).</summary>
     public void UpdateVisibleRange(int firstLine, int lastLine)
     {
-        if (_disposed || !Monitoring) return;
+        if (_disposed || !Monitoring || !_matches) return;
 
         var markers = _overlay.BuildVisibleMarkers(_references, firstLine, lastLine);
         Markers = markers
@@ -78,35 +94,29 @@ public sealed partial class CodeOverlayViewModel : ObservableObject, IDisposable
         MarkersChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private async void ResubscribeAsync()
+    private void Resubscribe() => _subscribed.Set(_matches ? _references.Select(r => r.TagName) : []);
+
+    private void OnConnection(object? sender, RuntimeClientState state)
     {
-        var names = _references.Select(r => r.TagName).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (names.Count == 0) return;
-
-        await _runtime.SubscribeTagsAsync(names);
-
-        foreach (var name in names)
-            _subscribed.TryAdd(name, 0);
-    }
-
-    private void UnsubscribeAll()
-    {
-        var names = _subscribed.Keys.ToList();
-        _subscribed.Clear();
-        if (names.Count > 0) _ = _runtime.UnsubscribeTagsAsync(names);
+        if (state == RuntimeClientState.Connected) return;
+        _overlay.Clear();
+        Markers = [];
+        MarkersChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnTagValueChanged(object? sender, TagValueUpdate update)
     {
-        if (!Monitoring) return;
+        if (!Monitoring || !_subscribed.Contains(update.TagName)) return;
         _overlay.Apply(update); // buffer — View rót qua UpdateVisibleRange ≤10Hz
     }
 
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true;
         Monitoring = false;
+        _disposed = true;
+        _subscribed.Dispose();
+        _runtime.StateChanged -= OnConnection;
         _runtime.TagValueChanged -= OnTagValueChanged;
         GC.SuppressFinalize(this);
     }

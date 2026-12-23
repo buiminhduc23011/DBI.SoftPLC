@@ -11,15 +11,14 @@ public sealed class CodeOverlayViewModelTests
     public void UpdateSource_AnalyzesIoReferences()
     {
         var (overlay, runtime) = Create();
-        // Regex IO.\w cũng khớp trong comment — hạn chế đã chấp nhận của phương án lùi
-        // (phase-13 Task 13.2). Test ghi nhận đúng hành vi đó.
         overlay.UpdateSource("if (IO.StartButton)\n    IO.ConveyorRun = true;\n// IO.OnlyInComment");
 
         overlay.Monitoring = true;
 
         Assert.Contains("StartButton", runtime.SubscribedTags);
         Assert.Contains("ConveyorRun", runtime.SubscribedTags);
-        Assert.Equal(3, runtime.SubscribedTags.Count);
+        Assert.DoesNotContain("OnlyInComment", runtime.SubscribedTags);
+        Assert.Equal(2, runtime.SubscribedTags.Count);
     }
 
     [Fact]

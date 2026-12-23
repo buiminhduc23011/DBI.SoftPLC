@@ -33,14 +33,14 @@ public partial class StatusBarViewModel : ObservableObject, IDisposable
 
     /// <summary>Nhãn ngắn, viết hoa, đọc được từ xa.</summary>
     [ObservableProperty]
-    private string _stateLabel = "NO PROGRAM";
+    private string _stateLabel = "OFFLINE";
 
     /// <summary>
     /// Khoá brush trong ResourceDictionary. View dùng <c>{DynamicResource}</c> theo khoá này nên
     /// đổi theme là màu tự đổi theo.
     /// </summary>
     [ObservableProperty]
-    private string _stateBrushKey = "WarningColor";
+    private string _stateBrushKey = "IdleColor";
 
     [ObservableProperty]
     private string? _faultMessage;
@@ -58,21 +58,21 @@ public partial class StatusBarViewModel : ObservableObject, IDisposable
     private double _jitterMs;
 
     [ObservableProperty]
-    private string _projectName = "(no project open)";
+    private string _projectName = "Chưa mở dự án";
 
     [ObservableProperty]
     private bool _isConnected;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AutoStartIndicator))]
-    private bool _autoStartEnabled = true;
+    private bool _autoStartEnabled;
 
     public string AutoStartIndicator => AutoStartEnabled ? "AUTOSTART" : "MANUAL";
 
     /// <summary>Dòng tóm tắt cho phần bên phải thanh trạng thái.</summary>
     public string MetricsSummary =>
         IsConnected
-            ? $"Scan {ScanTimeMs:F1}ms · Max {MaxScanTimeMs:F1}ms · Jitter {JitterMs:F2}ms · Cycles {CycleCount:N0}"
+            ? $"Scan {ScanTimeMs:F3} ms · Max {MaxScanTimeMs:F3} ms · Jitter {JitterMs:F3} ms · {CycleCount:N0}"
             : "Scan -- · Jitter --";
 
     private void OnStatusUpdated(object? sender, StatusResponse status) => Apply(status);
@@ -85,9 +85,18 @@ public partial class StatusBarViewModel : ObservableObject, IDisposable
         ScanTimeMs = status.LastScanMs;
         MaxScanTimeMs = status.MaxScanMs;
         JitterMs = status.JitterMs;
-        FaultMessage = status.FaultMessage;
+        FaultMessage = status.FaultMessage ?? status.StorageError;
+        if (status.Settings != null) AutoStartEnabled = status.Settings.AutoStart && status.Retain == null;
 
-        (StateLabel, StateBrushKey) = Describe(status.State);
+        (StateLabel, StateBrushKey) = status.State == Protocol.RuntimeState.Faulted
+            ? Describe(status.State) : status.Transition switch
+            {
+                "Deploying" => ("ĐANG NẠP", "WarningColor"),
+                "Starting" => ("ĐANG KHỞI ĐỘNG", "WarningColor"),
+                "Stopping" => ("ĐANG DỪNG", "WarningColor"),
+                "Resetting" => ("RESET", "WarningColor"),
+                _ => Describe(status.State)
+            };
 
         OnPropertyChanged(nameof(MetricsSummary));
     }
@@ -96,7 +105,7 @@ public partial class StatusBarViewModel : ObservableObject, IDisposable
     public static (string Label, string BrushKey) Describe(RuntimeState state) => state switch
     {
         RuntimeState.Running => ("RUN", "SuccessColor"),
-        RuntimeState.Stopped => ("OFFLINE", "IdleColor"),
+        RuntimeState.Stopped => ("STOP", "IdleColor"),
         RuntimeState.Faulted => ("FAULT", "DangerColor"),
         _ => ("NO PROGRAM", "WarningColor")
     };
@@ -117,11 +126,13 @@ public partial class StatusBarViewModel : ObservableObject, IDisposable
 
         IsConnected = false;
 
-        if (state == RuntimeClientState.Reconnecting)
+        (StateLabel, StateBrushKey) = state switch
         {
-            StateLabel = "RECONNECTING";
-            StateBrushKey = "WarningColor";
-        }
+            RuntimeClientState.Reconnecting => ("RECONNECTING", "WarningColor"),
+            RuntimeClientState.Connecting => ("CONNECTING", "WarningColor"),
+            _ => ("OFFLINE", "IdleColor")
+        };
+        if (state == RuntimeClientState.Disconnected) FaultMessage = null;
 
         OnPropertyChanged(nameof(MetricsSummary));
     }

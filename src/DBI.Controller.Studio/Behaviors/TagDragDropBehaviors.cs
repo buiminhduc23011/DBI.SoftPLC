@@ -148,11 +148,7 @@ public static class TagDragDropBehaviors
                 case WatchTableViewModel watch:
                     return watch.AddDeviceTag;
                 case CodeEditorViewModel editor:
-                    return item =>
-                    {
-                        editor.InsertAtCaret($"IO.{item.Name}");
-                        return null;
-                    };
+                    return item => editor.InsertTagReference(item.Name, out var message) == null ? message : null;
             }
             element = GetVisualParent(element);
         }

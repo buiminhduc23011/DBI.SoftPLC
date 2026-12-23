@@ -4,11 +4,12 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
-    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <ApplicationIcon>..\..\assets\branding\app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
-    <Resource Include="icon.ico" />
+    <Resource Include="..\..\assets\branding\app.ico" Link="icon.ico" />
+    <Resource Include="..\..\assets\branding\logo.png" Link="logo.png" />
   </ItemGroup>
 
   <ItemGroup>

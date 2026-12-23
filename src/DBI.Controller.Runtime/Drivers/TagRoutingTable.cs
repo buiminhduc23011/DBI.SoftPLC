@@ -14,13 +14,13 @@ public class TagRoutingTable
 {
     private static readonly IReadOnlyList<TagRoute> Empty = Array.Empty<TagRoute>();
 
-    private Dictionary<string, IReadOnlyList<TagRoute>> _byDevice =
-        new(StringComparer.OrdinalIgnoreCase);
+    private sealed record Routes(IReadOnlyList<TagRoute> All, Dictionary<string, IReadOnlyList<TagRoute>> ByDevice,
+        Dictionary<string, TagRoute> ByName);
 
-    private IReadOnlyList<TagRoute> _all = Empty;
+    private volatile Routes _routes = new(Empty, new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
 
-    /// <summary>Toàn bộ route đang nạp, kể cả tag <c>Memory</c>.</summary>
-    public IReadOnlyList<TagRoute> All => Volatile.Read(ref _all);
+    public IReadOnlyList<TagRoute> All => _routes.All;
+    public TagRoute? Find(string name) => string.IsNullOrEmpty(name) ? null : _routes.ByName.GetValueOrDefault(name);
 
     /// <summary>
     /// Thay toàn bộ bảng bằng một lượt gán tham chiếu — deploy giữa chừng không để ai
@@ -35,20 +35,19 @@ public class TagRoutingTable
             .GroupBy(r => r.Device, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(
                 g => g.Key,
-                g => (IReadOnlyList<TagRoute>)g.ToList(),
+                g => (IReadOnlyList<TagRoute>)g.ToList().AsReadOnly(),
                 StringComparer.OrdinalIgnoreCase);
 
-        Volatile.Write(ref _byDevice, byDevice);
-        Volatile.Write(ref _all, all);
+        _routes = new(all.AsReadOnly(), byDevice, all.ToDictionary(r => r.TagName, StringComparer.OrdinalIgnoreCase));
     }
 
     public void Clear() => Load(Empty);
 
     /// <summary>Route của riêng một thiết bị. Thiết bị không có tag nào → danh sách rỗng.</summary>
     public IReadOnlyList<TagRoute> GetRoutesForDevice(string deviceName) =>
-        Volatile.Read(ref _byDevice).TryGetValue(deviceName, out var routes) ? routes : Empty;
+        _routes.ByDevice.TryGetValue(deviceName, out var routes) ? routes : Empty;
 
     /// <summary>Tên mọi tag đang khai báo — cho monitoring (phase-10) biết tag nào hợp lệ.</summary>
     public IReadOnlyCollection<string> TagNames =>
-        All.Select(r => r.TagName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _routes.ByName.Keys;
 }

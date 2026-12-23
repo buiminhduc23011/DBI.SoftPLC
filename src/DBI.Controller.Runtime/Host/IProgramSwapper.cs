@@ -17,27 +17,13 @@ public interface IProgramSwapper
 {
     Task<SwapResult> SwapAsync(byte[] assemblyBytes, SwapMode mode, IMemoryImage memoryImage, CancellationToken ct = default);
 
-    /// <summary>Gỡ chương trình đang nạp. Gọi <c>OnStop()</c> rồi unload AssemblyLoadContext.</summary>
+    /// <summary>Gỡ chương trình đang nạp. Host chịu trách nhiệm gọi OnStop trước đó.</summary>
     void Unload();
 }
 
-/// <summary>
-/// Cold Restart: gỡ hẳn chương trình cũ, ghi DLL mới ra đĩa, nạp lại từ đầu.
-/// </summary>
-public class ColdRestartSwapper : IProgramSwapper
+public sealed class ColdRestartSwapper : IProgramSwapper
 {
     private readonly UserProgramLoader _loader = new();
-    private readonly string _stagingDirectory;
-
-    /// <param name="stagingDirectory">
-    /// Nơi ghi DLL trước khi nạp. Mỗi lần deploy ghi một tên mới — AssemblyLoadContext còn giữ khoá
-    /// tệp cũ một lúc sau khi unload, ghi đè cùng tên sẽ dính <c>IOException</c>.
-    /// </param>
-    public ColdRestartSwapper(string? stagingDirectory = null)
-    {
-        _stagingDirectory = stagingDirectory ?? Path.Combine(Path.GetTempPath(), "DBI.Runtime", "staging");
-        Directory.CreateDirectory(_stagingDirectory);
-    }
 
     public Task<SwapResult> SwapAsync(
         byte[] assemblyBytes,
@@ -59,16 +45,10 @@ public class ColdRestartSwapper : IProgramSwapper
                 "Assembly rỗng — không có gì để nạp.", ErrorCodes.AssemblyLoadFailed));
         }
 
-        _loader.UnloadProgram();
-
-        string dllPath = Path.Combine(_stagingDirectory, $"UserProgram.{Guid.NewGuid():N}.dll");
-
+        ct.ThrowIfCancellationRequested();
         try
         {
-            File.WriteAllBytes(dllPath, assemblyBytes);
-            CleanupStaleAssemblies(keep: dllPath);
-
-            var program = _loader.LoadProgramFromAssembly(dllPath, memoryImage);
+            var program = _loader.Load(assemblyBytes, memoryImage);
             return Task.FromResult(new SwapResult(true, program));
         }
         catch (InvalidOperationException ex)
@@ -83,17 +63,4 @@ public class ColdRestartSwapper : IProgramSwapper
     }
 
     public void Unload() => _loader.UnloadProgram();
-
-    /// <summary>Xoá DLL của các lần deploy trước. Tệp nào còn bị khoá thì bỏ qua, lần sau dọn tiếp.</summary>
-    private void CleanupStaleAssemblies(string keep)
-    {
-        foreach (string file in Directory.EnumerateFiles(_stagingDirectory, "UserProgram.*.dll"))
-        {
-            if (string.Equals(file, keep, StringComparison.OrdinalIgnoreCase)) continue;
-
-            try { File.Delete(file); }
-            catch (IOException) { /* AssemblyLoadContext còn giữ khoá */ }
-            catch (UnauthorizedAccessException) { }
-        }
-    }
 }

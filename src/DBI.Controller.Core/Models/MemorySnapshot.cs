@@ -80,13 +80,16 @@ public class MemorySnapshot : IMemoryImage, IForceLayer
         return _outputStateFloat.TryGetValue(key, out val) ? val : 0f;
     }
 
-    public void SetFloat(string key, float value) => _outputStateFloat[key] = value;
+    public void SetFloat(string key, float value) =>
+        _outputStateFloat[key] = float.IsFinite(value) ? value : throw new ArithmeticException($"Real '{key}' không hữu hạn.");
 
     // ── Driver ───────────────────────────────────────────────────────────────────
 
     public void SetRawInput(string key, bool value) => Volatile.Read(ref _inputWriteBool)[key] = value;
     public void SetRawInput(string key, int value) => Volatile.Read(ref _inputWriteInt)[key] = value;
-    public void SetRawInput(string key, float value) => Volatile.Read(ref _inputWriteFloat)[key] = value;
+    public void SetRawInput(string key, float value) =>
+        Volatile.Read(ref _inputWriteFloat)[key] = float.IsFinite(value) ? value :
+            throw new ArithmeticException($"Input Real '{key}' không hữu hạn.");
 
     public bool GetRawOutputBool(string key) => _forces.TryGetValue(key, out var forced) && forced is bool b ? b : _outputBufferBool.TryGetValue(key, out var val) && val;
     public int GetRawOutputInt(string key) => _forces.TryGetValue(key, out var forced) && forced is int i ? i : _outputBufferInt.TryGetValue(key, out var val) ? val : 0;
@@ -95,8 +98,10 @@ public class MemorySnapshot : IMemoryImage, IForceLayer
     public void SetForce(string tag, object value)
     {
         if (value is not (bool or int or float)) throw new ArgumentException("Force value must be bool, int, or float.", nameof(value));
+        if (value is float real && !float.IsFinite(real)) throw new ArgumentException("Real phải hữu hạn.", nameof(value));
         _forces[tag] = value;
     }
+    public int ForceCount => _forces.Count;
     public void ClearForce(string tag) => _forces.TryRemove(tag, out _);
     public void ClearAllForces() => _forces.Clear();
     public bool IsForced(string tag) => _forces.ContainsKey(tag);
@@ -113,18 +118,48 @@ public class MemorySnapshot : IMemoryImage, IForceLayer
         return all;
     }
 
-    public IReadOnlyDictionary<string, object> SnapshotAll()
+    public IReadOnlyDictionary<string, object> SnapshotAll() => Snapshot(latched: false);
+
+    // Watch/overlay chỉ lấy giá trị đã chốt, tránh đọc biến tạm giữa hai lệnh trong Execute.
+    public IReadOnlyDictionary<string, object> SnapshotPublished() => Snapshot(latched: true);
+
+    /// <summary>Chỉ sao chép tag đang được theo dõi. Giá trị Force đi kèm cờ trong cùng lần tra cứu.</summary>
+    public IReadOnlyDictionary<string, object> SnapshotPublished(IReadOnlyCollection<string> names,
+        ISet<string>? forcedNames = null)
+    {
+        var result = new Dictionary<string, object>(names.Count, StringComparer.OrdinalIgnoreCase);
+        var inputsBool = Volatile.Read(ref _inputReadBool);
+        var inputsInt = Volatile.Read(ref _inputReadInt);
+        var inputsReal = Volatile.Read(ref _inputReadFloat);
+        foreach (string name in names)
+        {
+            // Cùng thứ tự ưu tiên với Snapshot(latched: true), kể cả khi có tên dùng ở nhiều kiểu.
+            if (_forces.TryGetValue(name, out var force))
+            {
+                result[name] = force;
+                forcedNames?.Add(name);
+            }
+            else if (inputsReal.TryGetValue(name, out var f)) result[name] = f;
+            else if (inputsInt.TryGetValue(name, out var i)) result[name] = i;
+            else if (inputsBool.TryGetValue(name, out var b)) result[name] = b;
+            else if (_outputBufferFloat.TryGetValue(name, out f)) result[name] = f;
+            else if (_outputBufferInt.TryGetValue(name, out i)) result[name] = i;
+            else if (_outputBufferBool.TryGetValue(name, out b)) result[name] = b;
+        }
+        return result;
+    }
+
+    private Dictionary<string, object> Snapshot(bool latched)
     {
         var all = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-
-        // Output trước, Input sau — Input Snapshot thắng, đúng thứ tự ưu tiên của GetBool/GetInt/GetFloat.
-        foreach (var kvp in _outputStateBool) all[kvp.Key] = kvp.Value;
-        foreach (var kvp in _outputStateInt) all[kvp.Key] = kvp.Value;
-        foreach (var kvp in _outputStateFloat) all[kvp.Key] = kvp.Value;
+        foreach (var kvp in latched ? _outputBufferBool : _outputStateBool) all[kvp.Key] = kvp.Value;
+        foreach (var kvp in latched ? _outputBufferInt : _outputStateInt) all[kvp.Key] = kvp.Value;
+        foreach (var kvp in latched ? _outputBufferFloat : _outputStateFloat) all[kvp.Key] = kvp.Value;
 
         foreach (var kvp in Volatile.Read(ref _inputReadBool)) all[kvp.Key] = kvp.Value;
         foreach (var kvp in Volatile.Read(ref _inputReadInt)) all[kvp.Key] = kvp.Value;
         foreach (var kvp in Volatile.Read(ref _inputReadFloat)) all[kvp.Key] = kvp.Value;
+        foreach (var kvp in _forces) all[kvp.Key] = kvp.Value;
 
         return all;
     }

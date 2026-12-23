@@ -1,14 +1,9 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\DBI.Controller.Core\DBI.Controller.Core.csproj" />
-    <ProjectReference Include="..\..\..\DBI.Drivers\DBI.Drivers.Delta.PLC\DBI.Drivers.Delta.PLC.csproj" />
+    <Reference Include="DBI.Drivers.Delta.PLC" HintPath="$(DbiDriverLibs)\DBI.Drivers.Delta.PLC.dll" Private="true" />
+    <Reference Include="DBI.Drivers.Modbus" HintPath="$(DbiDriverLibs)\DBI.Drivers.Modbus.dll" Private="true" />
+    <PackageReference Include="System.IO.Ports" Version="9.0.8" />
   </ItemGroup>
-
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-  </PropertyGroup>
-
 </Project>

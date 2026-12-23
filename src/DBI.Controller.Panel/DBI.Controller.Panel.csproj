@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>..\..\assets\branding\app.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="..\..\assets\branding\app.ico" Link="app.ico" />
+    <Compile Include="..\DBI.Controller.Studio\Views\CycleTrace.cs" Link="CycleTrace.cs" />
+    <ProjectReference Include="..\DBI.Controller.Protocol\DBI.Controller.Protocol.csproj" />
+  </ItemGroup>
+</Project>

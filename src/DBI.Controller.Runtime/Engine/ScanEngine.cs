@@ -1,190 +1,257 @@
 using System.Diagnostics;
 using DBI.Controller.Core.Interfaces;
+using DBI.Controller.Protocol;
 using DBI.Controller.Runtime.Drivers;
 using DBI.Controller.Runtime.Safety;
 
 namespace DBI.Controller.Runtime.Engine;
 
-/// <summary>
-/// Ảnh chụp bất biến của chỉ số scan.
-/// </summary>
-/// <remarks>
-/// Bất biến là chủ ý: <c>GetStatus</c> đọc từ thread IPC trong khi scan thread đang ghi. Nếu đây là
-/// class mutable thì người đọc có thể thấy <c>CycleCount</c> của chu kỳ này ghép với
-/// <c>LastScanMs</c> của chu kỳ khác (torn read).
-/// </remarks>
-public record ScanMetrics(
-    long CycleCount,
-    double LastScanMs,
-    double MaxScanMs,
-    double JitterMs,
-    double MaxJitterMs,
-    double AverageJitterMs)
+public sealed record ScanMetrics(long CycleCount, double LastScanMs, double MaxScanMs,
+    double JitterMs, double MaxJitterMs, double AverageJitterMs, long OverrunCount = 0, long MissedCycles = 0)
 {
+    internal long StartedAt { get; init; }
     public static readonly ScanMetrics Empty = new(0, 0, 0, 0, 0, 0);
 }
 
-public class ScanEngine
+/// <summary>Chu kỳ có deadline tuyệt đối. Watchdog chạy độc lập với Execute của người dùng.</summary>
+public sealed class ScanEngine(IMemoryImage memory, DriverManager drivers, SafetyCatchManager safety)
 {
-    private readonly IMemoryImage _memoryImage;
-    private readonly DriverManager _driverManager;
-    private readonly SafetyCatchManager _safetyCatchManager;
-
+    private readonly ManualResetEventSlim _stop = new(false);
     private IControllerProgramContract? _program;
     private volatile bool _isRunning;
     private Thread? _engineThread;
-
+    private Thread? _supervisor;
     private ScanMetrics _metrics = ScanMetrics.Empty;
+    private long _deadline;
+    private long _runRequestedAt;
+    private ScanWatchdog _watchdog;
+    // Đổi cả khi nạp lại cùng revision ở STOP để từ chối lệnh từ cửa sổ cũ.
+    private volatile CycleHistory _history = new(Guid.NewGuid());
+    public Guid RunId => _history.Id;
+    public CycleBatch GetCycles(CycleRequest request) => _history.Read(request);
+    private long _imageVersion;
+    private ScanChange? _pending;
+    private volatile SignalRecorder? _recorder;
 
-    public int ScanIntervalMs { get; set; } = 20;
-
-    /// <summary>Đọc được an toàn từ thread khác — luôn là một ảnh chụp nhất quán.</summary>
-    public ScanMetrics Metrics => Volatile.Read(ref _metrics);
-
-    public bool IsRunning => _isRunning;
-
-    public ScanEngine(IMemoryImage memoryImage, DriverManager driverManager, SafetyCatchManager safetyCatchManager)
+    internal void StartTrace(SignalRecorder recorder)
     {
-        _memoryImage = memoryImage ?? throw new ArgumentNullException(nameof(memoryImage));
-        _driverManager = driverManager ?? throw new ArgumentNullException(nameof(driverManager));
-        _safetyCatchManager = safetyCatchManager ?? throw new ArgumentNullException(nameof(safetyCatchManager));
+        if (!_isRunning || safety.IsFaulted) throw new InvalidOperationException("Chưa RUN.");
+        if (_recorder is { Finished: false }) throw new InvalidOperationException("Đang ghi tín hiệu. Dừng lần ghi trước.");
+        _recorder = recorder;
+        if (!_isRunning || safety.IsFaulted) recorder.Stop();
     }
 
-    public void SetProgram(IControllerProgramContract? program) => _program = program;
+    internal TraceCapture ReadTrace(Guid traceId, bool stop)
+    {
+        var recorder = _recorder ?? throw new InvalidOperationException("Chưa có bản ghi tín hiệu.");
+        if ((stop || traceId != Guid.Empty) && traceId != recorder.Id)
+            throw new InvalidOperationException("Đã có bản ghi tín hiệu khác.");
+        if (stop) recorder.Stop();
+        return recorder.Snapshot();
+    }
+
+    internal Task<WriteTagResponse> ScheduleAsync(ScanChange change, CancellationToken ct)
+    {
+        if (!_isRunning || safety.IsFaulted || ct.IsCancellationRequested)
+            return Task.FromResult(new WriteTagResponse(false, "Chương trình đã dừng hoặc lệnh bị hủy."));
+        if (Interlocked.CompareExchange(ref _pending, change, null) != null)
+            return Task.FromResult(new WriteTagResponse(false, "Đang chờ lệnh trước ở đầu chu kỳ."));
+        // STOP có thể đến giữa lần đọc _isRunning và lúc đăng ký.
+        if (!_isRunning || safety.IsFaulted) RejectPending();
+        return WaitForChangeAsync(change, ct);
+    }
+
+    private async Task<WriteTagResponse> WaitForChangeAsync(ScanChange change, CancellationToken ct)
+    {
+        try
+        {
+            return await change.Completion.WaitAsync(TimeSpan.FromMilliseconds(ScanIntervalMs + 5000), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+        {
+            if (Interlocked.CompareExchange(ref _pending, null, change) == change)
+                change.Reject("Đã hủy lệnh chưa được vòng quét tiếp nhận.");
+            // Nếu vòng quét đã nhận, trả đúng kết quả áp dụng.
+            return await change.Completion.ConfigureAwait(false);
+        }
+    }
+
+    private void RejectPending() => Interlocked.Exchange(ref _pending, null)?.Reject("Runtime đã dừng trước khi áp dụng lệnh.");
+
+    // Lẻ từ lúc đổi ảnh input đến khi đã chốt output. Monitoring bỏ qua một mẫu
+    // khi có cạnh tranh, không bao giờ buộc scan đợi luồng IPC.
+    public long ImageVersion => Volatile.Read(ref _imageVersion);
+
+    public int ScanIntervalMs { get; set; } = 20;
+    public int WatchdogMs { get; set; } = 100;
+    public int WatchdogSensitivity { get; set; } = 3;
+    public ScanMetrics Metrics => Volatile.Read(ref _metrics);
+    public bool IsRunning => _isRunning;
+    public bool IsAlive => _engineThread?.IsAlive == true || _supervisor?.IsAlive == true;
+
+    public void SetProgram(IControllerProgramContract? program)
+    {
+        if (IsAlive) throw new InvalidOperationException("Luồng quét cũ vẫn chưa dừng.");
+        _program = program;
+    }
 
     public void ResetMetrics() => Volatile.Write(ref _metrics, ScanMetrics.Empty);
 
     public void Start()
     {
         if (_isRunning) return;
-        if (_program == null) throw new InvalidOperationException("Chưa thiết lập ControllerProgram cho ScanEngine.");
-
+        if (IsAlive || safety.IsFaulted) throw new InvalidOperationException("Chưa thể khởi động lại sau lỗi.");
+        if (_program is null) throw new InvalidOperationException("Chưa thiết lập ControllerProgram cho ScanEngine.");
+        if (ScanIntervalMs <= 0 || WatchdogMs <= 0 || WatchdogSensitivity <= 0)
+            throw new InvalidOperationException("Tham số chu kỳ hoặc watchdog không hợp lệ.");
+        ResetMetrics();
+        _history = new CycleHistory(Guid.NewGuid());
+        _stop.Reset();
         _isRunning = true;
+        _watchdog = new(ScanIntervalMs, WatchdogMs, WatchdogSensitivity);
+        _runRequestedAt = Stopwatch.GetTimestamp();
+        Volatile.Write(ref _deadline, _runRequestedAt + _watchdog.StartLimit);
         _engineThread = new Thread(RunLoop)
         {
-            Name = "DBI_SoftPLC_ScanEngine",
-            Priority = ThreadPriority.Highest,
-            IsBackground = true
+            Name = "DBI_SoftPLC_ScanEngine", Priority = ThreadPriority.Highest, IsBackground = true
         };
+        _supervisor = new Thread(Supervise)
+        {
+            Name = "DBI_SoftPLC_Watchdog", Priority = ThreadPriority.AboveNormal, IsBackground = true
+        };
+        _supervisor.Start();
         _engineThread.Start();
+    }
+
+    public void RequestStop()
+    {
+        _isRunning = false;
+        RejectPending();
+        _stop.Set();
     }
 
     public void Stop()
     {
-        _isRunning = false;
-        _engineThread?.Join(TimeSpan.FromSeconds(2));
-        _engineThread = null;
+        RequestStop();
+        if (_engineThread?.Join(TimeSpan.FromSeconds(2)) == false ||
+            _supervisor?.Join(TimeSpan.FromSeconds(2)) == false)
+            throw new TimeoutException("Luồng quét hoặc watchdog chưa thoát. Không được chạy thêm luồng mới.");
+    }
+
+    private void Supervise()
+    {
+        int periodMs = Math.Clamp(WatchdogMs / 4, 1, 25);
+        while (!_stop.Wait(periodMs))
+        {
+            long deadline = Volatile.Read(ref _deadline);
+            if (deadline == 0 || Stopwatch.GetTimestamp() <= deadline) continue;
+            if (deadline == Volatile.Read(ref _deadline) && _isRunning)
+            {
+                Trip(new TimeoutException("Watchdog · luồng quét không bắt đầu hoặc hoàn tất trong thời hạn cho phép."));
+                return;
+            }
+        }
+    }
+
+    private void Trip(Exception ex)
+    {
+        RequestStop();
+        safety.HandleUnhandledExceptionAsync(ex, memory, drivers).GetAwaiter().GetResult();
     }
 
     private void RunLoop()
     {
-        // Không có dòng này thì Thread.Sleep bị chặn ở độ phân giải timer mặc định ~15.6ms của
-        // Windows và jitter trung bình lên tới ~6ms — quá lớn cho chu kỳ 20ms.
-        using var timerScope = new HighResolutionTimerScope();
-
-        var clock = Stopwatch.StartNew();
-
-        double intervalMs = ScanIntervalMs;
-        double nextDeadlineMs = clock.Elapsed.TotalMilliseconds;
-        double previousCycleStartMs = double.NaN;
-
-        var metrics = ScanMetrics.Empty;
-        double jitterSum = 0;
-        long jitterSamples = 0;
-
-        while (_isRunning && !_safetyCatchManager.IsFaulted)
+        try
         {
-            double cycleStartMs = clock.Elapsed.TotalMilliseconds;
+            using var timerScope = new HighResolutionTimerScope();
+            using var timer = new ScanCycleTimer(_stop);
+            var watchdog = _watchdog;
+            long interval = watchdog.Interval;
+            long next = Stopwatch.GetTimestamp();
+            long previous = 0;
+            int consecutive = 0;
+            double jitterSum = 0;
+            var metrics = ScanMetrics.Empty;
 
-            try
+            while (_isRunning && !safety.IsFaulted)
             {
-                // 1. Driver đọc phần cứng vào InputBuffer
-                _driverManager.ReadInputsAsync(_memoryImage).GetAwaiter().GetResult();
+                long start = Stopwatch.GetTimestamp();
+                // Nếu Windows tạm dừng cả hai luồng, scan có thể thức trước supervisor.
+                // Kiểm tra hạn cũ trước khi ghi hạn mới hoặc dùng bất kỳ dữ liệu I/O nào.
+                watchdog.CheckStart(previous == 0 ? _runRequestedAt : previous, start);
+                Volatile.Write(ref _deadline, start + watchdog.ExecutionLimit);
 
-                // 2. Chốt Input: InputBuffer -> InputSnapshot
-                _memoryImage.SwapInputBuffers();
+                drivers.ReadInputsAsync(memory).GetAwaiter().GetResult();
+                if (!_isRunning || safety.IsFaulted) break;
+                watchdog.CheckExecution(Stopwatch.GetTimestamp() - start, consecutive);
+                Interlocked.Increment(ref _imageVersion);
+                memory.SwapInputBuffers();
+                // Không sửa process image giữa Execute, kể cả khi cả Studio và Panel đang mở.
+                if (Interlocked.Exchange(ref _pending, null) is { } change)
+                {
+                    if (!_isRunning || safety.IsFaulted)
+                    {
+                        change.Reject("Runtime đã dừng trước khi áp dụng lệnh.");
+                        break;
+                    }
+                    change.Apply(memory);
+                }
+                if (!_isRunning || safety.IsFaulted) break;
+                _program!.Execute();
 
-                // 3. Chạy logic người dùng
-                _program?.Execute();
+                // Kiểm tra trước khi công bố output, kể cả khi supervisor chưa được OS đánh thức.
+                if (!_isRunning || safety.IsFaulted) break;
+                watchdog.CheckExecution(Stopwatch.GetTimestamp() - start, consecutive);
 
-                // 4. Chốt Output: OutputState -> OutputBuffer
-                _memoryImage.SwapOutputBuffers();
+                memory.SwapOutputBuffers();
+                // Một bảng tag lớn cũng có thể dùng hết phần thời gian còn lại.
+                if (!_isRunning || safety.IsFaulted) break;
+                _recorder?.Record(memory, metrics.CycleCount + 1, start);
+                watchdog.CheckExecution(Stopwatch.GetTimestamp() - start, consecutive);
+                if (!_isRunning || safety.IsFaulted) break;
+                Interlocked.Increment(ref _imageVersion);
+                drivers.WriteOutputsAsync(memory).GetAwaiter().GetResult();
+                long finish = Stopwatch.GetTimestamp();
+                long elapsed = finish - start;
+                watchdog.CheckExecution(elapsed, consecutive);
+                consecutive = elapsed > watchdog.Budget ? consecutive + 1 : 0;
 
-                // 5. Driver ghi OutputBuffer xuống phần cứng
-                _driverManager.WriteOutputsAsync(_memoryImage).GetAwaiter().GetResult();
+                double duration = Milliseconds(elapsed);
+                double jitter = previous == 0 ? 0 : Milliseconds(Math.Abs(start - previous - interval));
+                jitterSum += jitter;
+                previous = start;
+                next += interval;
+                long skipped = finish <= next ? 0 : 1 + (finish - next - 1) / interval;
+                next += skipped * interval;
+
+                metrics = new ScanMetrics(metrics.CycleCount + 1, duration, Math.Max(metrics.MaxScanMs, duration),
+                    jitter, Math.Max(metrics.MaxJitterMs, jitter),
+                    metrics.CycleCount == 0 ? 0 : jitterSum / metrics.CycleCount,
+                    metrics.OverrunCount + (elapsed > interval ? 1 : 0), metrics.MissedCycles + skipped) { StartedAt = start };
+                Volatile.Write(ref _metrics, metrics);
+                _history.Publish(metrics);
+                Volatile.Write(ref _deadline, start + watchdog.StartLimit);
+                timer.WaitUntil(next);
             }
-            catch (Exception ex)
+        }
+        catch (Exception ex)
+        {
+            Trip(ex);
+        }
+        finally
+        {
+            RequestStop();
+            _recorder?.Stop();
+            if (memory is IForceLayer layer) layer.ClearAllForces();
+            if (safety.IsFaulted)
             {
-                _safetyCatchManager
-                    .HandleUnhandledExceptionAsync(ex, _memoryImage, _driverManager)
-                    .GetAwaiter().GetResult();
-
-                _isRunning = false;
-                break;
+                // Execute có thể trở về sau khi watchdog đã ngắt I/O.
+                memory.ClearAllOutputs();
+                memory.SwapOutputBuffers();
             }
-
-            double elapsedMs = clock.Elapsed.TotalMilliseconds - cycleStartMs;
-
-            // Jitter = độ lệch của CHU KỲ THỰC TẾ (đầu scan này so với đầu scan trước) với chu kỳ
-            // đặt trước. Công thức cũ |thời gian thực thi - chu kỳ| đo thời gian thực thi, không
-            // phải jitter: logic chạy nhanh 1ms trong chu kỳ 20ms đều tăm tắp vẫn bị báo jitter 19ms.
-            double jitterMs = 0;
-            if (!double.IsNaN(previousCycleStartMs))
-            {
-                jitterMs = Math.Abs(cycleStartMs - previousCycleStartMs - intervalMs);
-                jitterSum += jitterMs;
-                jitterSamples++;
-            }
-
-            previousCycleStartMs = cycleStartMs;
-
-            metrics = new ScanMetrics(
-                CycleCount: metrics.CycleCount + 1,
-                LastScanMs: elapsedMs,
-                MaxScanMs: Math.Max(metrics.MaxScanMs, elapsedMs),
-                JitterMs: jitterMs,
-                MaxJitterMs: Math.Max(metrics.MaxJitterMs, jitterMs),
-                AverageJitterMs: jitterSamples == 0 ? 0 : jitterSum / jitterSamples);
-
-            Volatile.Write(ref _metrics, metrics);
-
-            nextDeadlineMs += intervalMs;
-
-            // Chu kỳ quá tải: bỏ qua các deadline đã lỡ thay vì đuổi theo bằng một chuỗi chu kỳ
-            // không nghỉ — đuổi theo chỉ làm hệ thống nghẹt thêm.
-            double nowMs = clock.Elapsed.TotalMilliseconds;
-            if (nextDeadlineMs < nowMs)
-                nextDeadlineMs = nowMs;
-
-            WaitUntil(clock, nextDeadlineMs);
+            if ((ImageVersion & 1) != 0) Interlocked.Increment(ref _imageVersion);
         }
     }
 
-    /// <summary>
-    /// Chờ tới mốc thời gian tuyệt đối.
-    /// </summary>
-    /// <remarks>
-    /// <c>Thread.Sleep((int)(interval - elapsed))</c> cũ cắt cụt phần thập phân: chu kỳ 20ms mà logic
-    /// chạy 0.7ms thì ngủ 19ms thay vì 19.3ms — lệch tích luỹ dần. Ở đây ngủ phần thô rồi
-    /// <see cref="SpinWait"/> nốt phần dư dưới 1ms.
-    /// </remarks>
-    private static void WaitUntil(Stopwatch clock, double deadlineMs)
-    {
-        // Với timer 1ms (HighResolutionTimerScope), Thread.Sleep sai số dưới 1ms — chừa 2ms để
-        // spin nốt là đủ, không phải đốt CPU cả chu kỳ.
-        const double SpinThresholdMs = 2.0;
-
-        double remaining = deadlineMs - clock.Elapsed.TotalMilliseconds;
-        if (remaining <= 0) return;
-
-        if (remaining > SpinThresholdMs)
-            Thread.Sleep((int)(remaining - SpinThresholdMs));
-
-        var spinner = new SpinWait();
-        while (clock.Elapsed.TotalMilliseconds < deadlineMs)
-        {
-            if (spinner.NextSpinWillYield) spinner.Reset();
-            spinner.SpinOnce();
-        }
-    }
+    private static double Milliseconds(long ticks) => ticks * 1000d / Stopwatch.Frequency;
 }

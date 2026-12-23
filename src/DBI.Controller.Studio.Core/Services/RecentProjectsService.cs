@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace DBI.Controller.Studio.Core.Services;
 
 /// <summary>
-/// Danh sách project mở gần đây, lưu ở <c>%APPDATA%/DBI.Studio/recent.json</c>.
+/// Danh sách project mở gần đây, lưu ở <c>%APPDATA%/DBI.SoftPLC/recent.json</c>.
 /// </summary>
 public class RecentProjectsService
 {
@@ -19,13 +19,13 @@ public class RecentProjectsService
     private List<string>? _cache;
 
     /// <param name="settingsDirectory">
-    /// Thư mục lưu cấu hình. Để <c>null</c> dùng <c>%APPDATA%/DBI.Studio</c>.
+    /// Thư mục lưu cấu hình. Để <c>null</c> dùng <c>%APPDATA%/DBI.SoftPLC</c>.
     /// Test truyền thư mục tạm để không đụng cấu hình thật của người dùng.
     /// </param>
     public RecentProjectsService(string? settingsDirectory = null)
     {
         settingsDirectory ??= Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DBI.Studio");
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DBI.SoftPLC");
 
         _storePath = Path.Combine(settingsDirectory, "recent.json");
     }
@@ -70,7 +70,7 @@ public class RecentProjectsService
         {
             return JsonSerializer.Deserialize<List<string>>(File.ReadAllText(_storePath)) ?? new List<string>();
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             // recent.json hỏng là chuyện vặt — bắt đầu lại từ danh sách rỗng, không chặn mở Studio.
             return new List<string>();
@@ -79,7 +79,10 @@ public class RecentProjectsService
 
     private void Persist()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_storePath)!);
-        File.WriteAllText(_storePath, JsonSerializer.Serialize(_cache, JsonOptions));
+        try { Protocol.AtomicFile.WriteText(_storePath, JsonSerializer.Serialize(_cache, JsonOptions)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Không hủy giao dịch dự án khi thư mục cấu hình người dùng chỉ cho đọc.
+        }
     }
 }

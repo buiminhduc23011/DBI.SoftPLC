@@ -11,6 +11,17 @@ namespace DBI.Controller.Tests;
 /// </summary>
 public sealed class ForceTableViewModelTests
 {
+    [Theory]
+    [InlineData("0.000001")]
+    [InlineData("1234.567")]
+    [InlineData("-2.5E-18")]
+    public void ForceDisplayPreservesSmallValues(string value)
+    {
+        var row = new ForceRowViewModel(new Protocol.ForceInfo("Speed", value));
+        Assert.Equal(value, row.ValueText);
+        Assert.Equal(value, row.ForceValueJson);
+    }
+
     [Fact]
     public async Task ApplyForce_Confirmed_SendsForceToRuntime()
     {
@@ -21,7 +32,7 @@ public sealed class ForceTableViewModelTests
         await view.ApplyForceCommand.ExecuteAsync(null);
 
         Assert.Equal(1, prompt.ForceSafetyCount); // LUÔN hỏi — không có "đừng hỏi lại"
-        Assert.True(await runtime.GetForcesAsync().ContinueWith(t => t.Result.Any(f => f.TagName == "StartButton")));
+        Assert.Contains(await runtime.GetForcesAsync(), f => f.TagName == "StartButton");
     }
 
     [Fact]

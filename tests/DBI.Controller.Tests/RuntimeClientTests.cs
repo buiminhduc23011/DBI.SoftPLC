@@ -168,6 +168,38 @@ public class RuntimeClientTests
     }
 
     [Fact]
+    public async Task Client_RepublishesUnchangedTagAfterExternalStopAndNewRun()
+    {
+        await using var fixture = new IpcFixture(pushIntervalMs: 15);
+        await using var client = new NamedPipeRuntimeClient { AutoReconnect = false, StatusPollIntervalMs = 250 };
+        var samples = new System.Collections.Concurrent.ConcurrentQueue<(Guid Id, RuntimeState State, string Value)>();
+        client.TagValueChanged += (_, update) =>
+        {
+            var status = client.LastStatus!;
+            samples.Enqueue((status.RunId, status.State, update.ValueJson));
+        };
+        Assert.True(await client.ConnectAsync(new RuntimeConnectionTarget(fixture.PipeName)));
+        var result = await client.DeployAsync(
+            SampleAssembly.Bytes, SampleAssembly.ConveyorRoutes(), SampleAssembly.SimulationDevice());
+        Assert.True(result.Ok, result.Error);
+        var first = client.LastStatus!;
+        await client.SubscribeTagsAsync(["ConveyorRun"]);
+        await WaitUntilAsync(() => samples.Contains((first.RunId, RuntimeState.Running, "false")), Timeout);
+        await fixture.Host.StopAsync();
+        await WaitUntilAsync(() => samples.Contains((first.RunId, RuntimeState.Stopped, "false")), Timeout);
+        await fixture.Host.StartAsync();
+        var next = fixture.Host.GetStatus();
+        Assert.NotEqual(first.RunId, next.RunId);
+        await WaitUntilAsync(() => samples.Contains((next.RunId, RuntimeState.Running, "false")), Timeout);
+        var packet = new TagValueBatch([], first.RunId, first.State, first.Revision);
+        Assert.True(packet.Matches(first));
+        Assert.False(packet.Matches(first with { State = RuntimeState.Stopped }));
+        Assert.False(packet.Matches(first with { Transition = "Stopping" }));
+        Assert.False(packet.Matches(first with { Revision = "other" }));
+        Assert.False(packet.Matches(next));
+    }
+
+    [Fact]
     public async Task Client_LayDuocTrangThaiThietBi()
     {
         await using var fixture = new IpcFixture();

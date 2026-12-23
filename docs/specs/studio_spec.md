@@ -1,5 +1,8 @@
 # Spec: DBI.Studio — TIA Portal-style IDE cho C# Soft PLC
 
+> Bản thiết kế lịch sử. Hướng dẫn đã triển khai nằm trong [STUDIO-USER-GUIDE](../STUDIO-USER-GUIDE.md) và [OPERATIONS](../OPERATIONS.md).
+
+
 **Version:** 1.0 | **Date:** 2026-07-26 | **Status:** Draft
 **Plan:** [plans/260726-2316-dbi-studio-tia-ide/plan.md](../../plans/260726-2316-dbi-studio-tia-ide/plan.md)
 **Brief:** [BRIEF-STUDIO.md](../BRIEF-STUDIO.md)

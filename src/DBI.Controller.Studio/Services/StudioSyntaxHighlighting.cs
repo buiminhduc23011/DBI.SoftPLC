@@ -226,6 +226,9 @@ public static class StudioSyntaxHighlighting
                     <Word>FallingEdge</Word>
                     <Word>CounterUp</Word>
                     <Word>CounterDown</Word>
+                    <Word>CounterUpDown</Word>
+                    <Word>ResetDominantLatch</Word>
+                    <Word>SetDominantLatch</Word>
                     <Word>TimeSpan</Word>
                     <Word>DateTime</Word>
                     <Word>Task</Word>

@@ -11,25 +11,42 @@ namespace DBI.Controller.Studio.Core.ViewModels;
 /// <param name="At">Thời điểm ghi.</param>
 public record LogEntry(IssueSeverity Severity, string Message, DateTimeOffset At)
 {
-    public string BrushKey => Severity == IssueSeverity.Error ? "DangerColor" : "WarningColor";
+    public bool FromEditor { get; init; }
+    public CompileDiagnostic? Diagnostic { get; init; }
+    public bool HasLocation => Diagnostic != null;
+    public string BrushKey => Severity switch
+    {
+        IssueSeverity.Error => "DangerColor",
+        IssueSeverity.Warning => "WarningColor",
+        _ => "TextSecondary"
+    };
     public string TimeText => At.ToLocalTime().ToString("HH:mm:ss");
 }
 
 /// <summary>Một thuộc tính của node đang chọn, hiện ở tab Properties.</summary>
 public partial class PropertyRow : ObservableObject
 {
-    public PropertyRow(string name, string value, bool isEditable = false)
+    private readonly Action<string>? _commit;
+    public PropertyRow(string name, string value, Action<string>? commit = null)
     {
         Name = name;
         _value = value;
-        IsEditable = isEditable;
+        _commit = commit;
     }
 
     public string Name { get; }
-    public bool IsEditable { get; }
-
-    [ObservableProperty]
+    public bool IsEditable => _commit != null;
+    public bool IsReadOnly => _commit == null;
     private string _value;
+    public string Value
+    {
+        get => _value;
+        set
+        {
+            if (_commit == null || !SetProperty(ref _value, value ?? "")) return;
+            _commit(_value);
+        }
+    }
 }
 
 /// <summary>
@@ -65,7 +82,7 @@ public partial class InspectorViewModel : PaneViewModelBase
         foreach (var row in rows) Properties.Add(row);
     }
 
-    public void LogInformation(string message, IssueSeverity severity = IssueSeverity.Warning) =>
+    public void LogInformation(string message, IssueSeverity severity = IssueSeverity.Information) =>
         Append(Information, new LogEntry(severity, message, DateTimeOffset.Now));
 
     private readonly object _logLock = new();
@@ -80,7 +97,7 @@ public partial class InspectorViewModel : PaneViewModelBase
         }
     }
 
-    public void LogDiagnostic(string message, IssueSeverity severity = IssueSeverity.Warning)
+    public void LogDiagnostic(string message, IssueSeverity severity = IssueSeverity.Information)
     {
         lock (_logLock)
         {
@@ -88,24 +105,55 @@ public partial class InspectorViewModel : PaneViewModelBase
         }
     }
 
+    public event EventHandler<CompileDiagnostic>? NavigationRequested;
+
+    [RelayCommand]
+    private void Navigate(LogEntry? entry)
+    {
+        if (entry?.Diagnostic is { } diagnostic)
+            NavigationRequested?.Invoke(this, diagnostic);
+    }
+
+    internal void ForgetSourceLocations()
+    {
+        lock (_logLock)
+        {
+            foreach (var log in new[] { Diagnostics, Information })
+                for (int i = log.Count - 1; i >= 0; i--)
+                    if (log[i].Diagnostic != null) log.RemoveAt(i);
+        }
+    }
+
+    public void LogBuildDiagnostic(CompileDiagnostic diagnostic) =>
+        Append(Information, DiagnosticEntry(diagnostic, false));
+
+    private static LogEntry DiagnosticEntry(CompileDiagnostic diagnostic, bool fromEditor)
+    {
+        var severity = diagnostic.Severity switch
+        {
+            CompileDiagnosticSeverity.Error => IssueSeverity.Error,
+            CompileDiagnosticSeverity.Warning => IssueSeverity.Warning,
+            _ => IssueSeverity.Information
+        };
+        var path = diagnostic.FilePath.Replace('\\', '/');
+        int index = path.LastIndexOf("/Blocks/", StringComparison.OrdinalIgnoreCase);
+        if (index >= 0) path = path[(index + 1)..];
+        return new(severity, $"[{diagnostic.Id}] {diagnostic.Message} ({path}:{diagnostic.Line}:{diagnostic.Column})",
+            DateTimeOffset.Now)
+        {
+            FromEditor = fromEditor,
+            Diagnostic = path.StartsWith("Blocks/", StringComparison.OrdinalIgnoreCase) ? diagnostic : null
+        };
+    }
+
     public void SetCodeDiagnostics(IEnumerable<CompileDiagnostic> diagnostics)
     {
         lock (_logLock)
         {
-            Diagnostics.Clear();
+            for (int i = Diagnostics.Count - 1; i >= 0; i--)
+                if (Diagnostics[i].FromEditor) Diagnostics.RemoveAt(i);
             foreach (var diagnostic in diagnostics)
-            {
-                var severity = diagnostic.Severity switch
-                {
-                    CompileDiagnosticSeverity.Error => IssueSeverity.Error,
-                    CompileDiagnosticSeverity.Warning => IssueSeverity.Warning,
-                    _ => IssueSeverity.Warning
-                };
-                AppendInternal(Diagnostics, new LogEntry(
-                    severity,
-                    $"[{diagnostic.Id}] {diagnostic.Message} ({diagnostic.FilePath}:{diagnostic.Line}:{diagnostic.Column})",
-                    DateTimeOffset.Now));
-            }
+                AppendInternal(Diagnostics, DiagnosticEntry(diagnostic, true));
         }
     }
 

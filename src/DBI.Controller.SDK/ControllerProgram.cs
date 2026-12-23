@@ -13,8 +13,7 @@ public abstract class ControllerProgram : IControllerProgramContract
     private IOContainer? _io;
 
     /// <summary>
-    /// Cổng truy cập I/O — mạnh kiểu. Dùng <c>IO["StartButton"]</c> cho tới khi phase-06 sinh
-    /// <c>IO.g.cs</c> từ Tag Table, sau đó dùng được <c>IO.StartButton</c>.
+    /// Cổng I/O có kiểu dữ liệu sinh từ bảng tag, ví dụ <c>IO.StartButton</c>.
     /// </summary>
     public IOContainer IO => _io ?? throw new InvalidOperationException(
         "Chương trình chưa được khởi tạo với Memory Image từ Runtime.");
@@ -34,14 +33,14 @@ public abstract class ControllerProgram : IControllerProgramContract
     }
 
     /// <summary>
-    /// Khởi chạy 1 lần duy nhất khi Soft PLC Runtime bắt đầu.
+    /// Gọi một lần trước mỗi lượt RUN. Khởi tạo trạng thái nội bộ cần đặt lại tại đây.
     /// </summary>
     public virtual void OnStart()
     {
     }
 
     /// <summary>
-    /// Vòng lặp quét chính (Scan Cycle Loop) được Runtime gọi liên tục mỗi 20ms.
+    /// Gọi đồng bộ theo chu kỳ của dự án. Tránh đợi, I/O chặn luồng và tác vụ bất đồng bộ.
     /// </summary>
     public abstract void Execute();
 

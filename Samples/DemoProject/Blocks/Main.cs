@@ -2,14 +2,15 @@ using DBI.Controller.SDK;
 
 namespace UserProgram;
 
-public class Main : ControllerProgram
+// Mẫu dành cho thiết bị Simulation. Dùng tab Mô phỏng để đổi tín hiệu và bảng Watch "Conveyor" để theo dõi.
+public sealed class Main : ControllerProgram
 {
+    private readonly Conveyor _station = new();
+
+    public override void OnStart() => _station.Initialize(IO);
+
     public override void Execute()
     {
-        // Start: nút nhấn giữ băng tải chạy tới khi Stop
-        if (IO.StartButton && !IO.StopButton)
-            IO.ConveyorRun = true;
-        if (IO.StopButton)
-            IO.ConveyorRun = false;
+        _station.Scan(IO);
     }
 }

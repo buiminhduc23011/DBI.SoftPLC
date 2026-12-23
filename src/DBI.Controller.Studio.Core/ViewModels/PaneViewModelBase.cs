@@ -47,7 +47,8 @@ public abstract partial class DocumentViewModelBase : ObservableObject
         _title = title;
     }
 
-    public string ContentId { get; }
+    private string _contentId = "";
+    public string ContentId { get => _contentId; protected set => SetProperty(ref _contentId, value); }
 
     /// <summary>
     /// Nhãn hiện trên tab, đã kèm dấu <c>*</c> khi chưa lưu.
@@ -88,4 +89,6 @@ public abstract partial class DocumentViewModelBase : ObservableObject
 
     /// <summary>Ghi nội dung xuống đĩa. Mặc định không làm gì.</summary>
     public virtual Task SaveAsync() => Task.CompletedTask;
+    public virtual void DiscardChanges() { }
+    internal virtual void OnProjectSaved() { }
 }

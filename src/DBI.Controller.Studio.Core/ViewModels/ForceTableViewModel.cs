@@ -37,7 +37,7 @@ public sealed partial class ForceRowViewModel : ObservableObject
             {
                 JsonValueKind.True => "TRUE",
                 JsonValueKind.False => "FALSE",
-                JsonValueKind.Number when doc.RootElement.TryGetDouble(out var n) => n.ToString("0.##"),
+                JsonValueKind.Number => doc.RootElement.GetRawText(),
                 _ => json
             };
         }
@@ -60,13 +60,15 @@ public sealed partial class ForceTableViewModel : DocumentViewModelBase
     private readonly DbiProject? _project;
 
     public ForceTableViewModel(IRuntimeClient runtime, IUserPrompt prompt, DbiProject? project = null)
-        : base("ForceTable", "Force Table")
+        : base("ForceTable", "Bảng Force")
     {
         _runtime = runtime;
         _prompt = prompt;
         _project = project;
     }
 
+    public Func<bool>? CanWrite { get; init; }
+    private int _refreshTicket;
     public ObservableCollection<ForceRowViewModel> Rows { get; } = new();
 
     /// <summary>Danh sách tag của project — nguồn cho dropdown tạo force.</summary>
@@ -78,8 +80,15 @@ public sealed partial class ForceTableViewModel : DocumentViewModelBase
     /// <summary>Giá trị muốn force, người dùng nhập dạng chữ ("true", "85.0"...).</summary>
     [ObservableProperty] private string _newValueText = "";
 
-    /// <summary>Banner trong bảng: đếm số tag đang bị force.</summary>
-    public string Banner => Rows.Count == 0 ? "No active forces" : $"⚠️ {Rows.Count} TAG ĐANG BỊ FORCE";
+    internal override void OnProjectSaved()
+    {
+        SelectedTagName = null;
+        NewValueText = "";
+        OnPropertyChanged(nameof(AvailableTags));
+    }
+
+    /// <summary>Đếm số tag đang bị force.</summary>
+    public string Banner => Rows.Count == 0 ? "Không có Force" : $"⚠️ {Rows.Count} TAG ĐANG BỊ FORCE";
 
     /// <summary>Còn force nào không — Shell dùng để bật/tắt banner đỏ toàn cửa sổ.</summary>
     public bool HasForces => Rows.Count > 0;
@@ -90,8 +99,18 @@ public sealed partial class ForceTableViewModel : DocumentViewModelBase
     [RelayCommand]
     private async Task RefreshAsync()
     {
+        int ticket = ++_refreshTicket;
+        IReadOnlyList<ForceInfo> current;
+        if (_runtime.State != RuntimeClientState.Connected && _runtime is not FakeRuntimeClient) return;
+        try { current = await _runtime.GetForcesAsync(); }
+        catch (Exception ex)
+        {
+            if (_runtime.State == RuntimeClientState.Connected) _prompt.ShowError(ex.Message, "Force");
+            return;
+        }
+        if (ticket != _refreshTicket) return;
         Rows.Clear();
-        foreach (var force in await _runtime.GetForcesAsync())
+        foreach (var force in current)
             Rows.Add(new ForceRowViewModel(force));
         OnPropertyChanged(nameof(Banner));
         OnPropertyChanged(nameof(HasForces));
@@ -112,55 +131,54 @@ public sealed partial class ForceTableViewModel : DocumentViewModelBase
             t => t.Name.Equals(tagName, StringComparison.OrdinalIgnoreCase));
         if (tag is null) return;
 
-        object value;
         try
         {
-            value = tag.DataType switch
-            {
-                TagDataType.Bool => ParseBool(NewValueText),
-                TagDataType.Int => int.Parse(NewValueText.Trim()),
-                TagDataType.Real => float.Parse(NewValueText.Trim()),
-                _ => NewValueText
-            };
+            if (CanWrite?.Invoke() == false) throw new InvalidOperationException(
+                "Cần RUN và bản build khớp với Runtime trước khi Force.");
+            var runId = _runtime.LastStatus?.RunId;
+            object value = TagValueParser.Parse(tag.DataType, NewValueText);
+            // Luôn xác nhận có checkbox trước khi ghi đè tín hiệu thật.
+            if (!_prompt.ConfirmForceSafety(tagName, DescribeValue(tag.DataType), NewValueText)) return;
+            if (CanWrite?.Invoke() == false || _runtime.LastStatus?.RunId != runId) return;
+            if (!await _runtime.ForceTagAsync(tagName, value, enable: true))
+                throw new InvalidOperationException($"Không force được tag '{tagName}'.");
+            NewValueText = "";
+            await RefreshAsync();
         }
-        catch (FormatException)
-        {
-            _prompt.ShowError($"'{NewValueText}' không đọc được thành {tag.DataType}.", "Force");
-            return;
-        }
-
-        // Chốt an toàn: xác nhận có checkbox bắt buộc trước khi ghi đè tín hiệu thật.
-        if (!_prompt.ConfirmForceSafety(tagName, DescribeValue(tag.DataType), NewValueText))
-            return;
-
-        var result = await _runtime.ForceTagAsync(tagName, value, enable: true);
-        if (!result)
-        {
-            _prompt.ShowError($"Không force được tag '{tagName}'.", "Force");
-            return;
-        }
-
-        NewValueText = "";
-        await RefreshAsync();
+        catch (Exception ex) { _prompt.ShowError(ex.Message, "Force"); }
     }
 
     [RelayCommand]
     private async Task ClearAsync(ForceRowViewModel? row)
     {
-        if (row is null) return;
-        await _runtime.ForceTagAsync(row.TagName, Parse(row.ForceValueJson), enable: false);
-        await RefreshAsync();
+        if (row == null || !Rows.Contains(row)) return;
+        var runId = _runtime.LastStatus?.RunId;
+        if (!_prompt.Confirm($"Gỡ Force của {row.TagName}? Tín hiệu sẽ trở về giá trị do logic hoặc thiết bị quyết định.",
+            "Gỡ Force")) return;
+        try
+        {
+            if (!Rows.Contains(row) || runId != _runtime.LastStatus?.RunId ||
+                !await _runtime.ForceTagAsync(row.TagName, false, enable: false))
+                throw new InvalidOperationException($"Không gỡ được Force của {row.TagName}. Kiểm tra lại phiên RUN.");
+        }
+        catch (Exception ex) { _prompt.ShowError(ex.Message, "Gỡ Force"); }
+        finally { await RefreshAsync(); }
     }
 
     [RelayCommand]
     private async Task ClearAllAsync()
     {
-        if (Rows.Count == 0 || !_prompt.Confirm(
-                $"{Rows.Count} tags are currently forced. Clear all forces?", "Safety confirmation")) return;
-
-        foreach (var row in Rows.ToList())
-            await _runtime.ForceTagAsync(row.TagName, Parse(row.ForceValueJson), enable: false);
-        await RefreshAsync();
+        var snapshot = Rows.Select(row => new ForceInfo(row.TagName, row.ForceValueJson)).ToList();
+        var runId = _runtime.LastStatus?.RunId;
+        if (snapshot.Count == 0 || !_prompt.Confirm($"Gỡ đồng thời {snapshot.Count} Force ở đầu chu kỳ tiếp theo?",
+            "Gỡ Force")) return;
+        try
+        {
+            if (runId != _runtime.LastStatus?.RunId) throw new InvalidOperationException("Lượt RUN đã thay đổi.");
+            await _runtime.ReleaseAllForcesAsync(snapshot);
+        }
+        catch (Exception ex) { _prompt.ShowError(ex.Message, "Gỡ Force"); }
+        finally { await RefreshAsync(); }
     }
 
     private static string DescribeValue(TagDataType dataType) => dataType switch
@@ -170,27 +188,4 @@ public sealed partial class ForceTableViewModel : DocumentViewModelBase
         TagDataType.Real => "số thực",
         _ => "giá trị"
     };
-
-    private static bool ParseBool(string text) => text.Trim().ToLowerInvariant() switch
-    {
-        "true" or "1" => true,
-        "false" or "0" => false,
-        _ => throw new FormatException()
-    };
-
-    private static object Parse(string value)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(value);
-            return doc.RootElement.ValueKind switch
-            {
-                JsonValueKind.True or JsonValueKind.False => doc.RootElement.GetBoolean(),
-                JsonValueKind.Number when doc.RootElement.TryGetInt32(out var i) => i,
-                JsonValueKind.Number => doc.RootElement.GetSingle(),
-                _ => value
-            };
-        }
-        catch { return value; }
-    }
 }

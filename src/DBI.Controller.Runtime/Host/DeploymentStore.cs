@@ -1,156 +1,221 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using DBI.Controller.Core.Models;
 using DBI.Controller.Protocol;
 
 namespace DBI.Controller.Runtime.Host;
 
-public record DeploymentManifest(
-    List<TagRoute> TagRoutes,
-    List<DeviceSpec> Devices,
-    DateTimeOffset DeployedAt,
-    RuntimeState LastCleanState,
-    bool AutoStart);
+public sealed record DeploymentManifest(
+    List<TagRoute> TagRoutes, List<DeviceSpec> Devices, DateTimeOffset DeployedAt,
+    RuntimeState LastCleanState, ControllerSettings Settings, string ProjectName, string Revision,
+    RetainSnapshot? Retained = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReviewRetain = false)
+{
+    public bool AutoStart => Settings.AutoStart;
+}
 
-public record StoredDeployment(byte[] AssemblyBytes, DeploymentManifest Manifest);
+public sealed record StoredDeployment(byte[] AssemblyBytes, DeploymentManifest Manifest)
+{
+    public DeployRequest ToRequest() => new(AssemblyBytes, Manifest.TagRoutes, Manifest.Devices,
+        Settings: Manifest.Settings, ProjectName: Manifest.ProjectName, StartAfterDeploy: false);
+}
 
 /// <summary>
-/// Lưu lần deploy gần nhất xuống đĩa để Runtime tự dựng lại sau khi khởi động lại (ADR-005).
+/// Lưu manifest sau cùng. Một lần ghi bị ngắt không được phép ghép DLL mới với đường ra cũ.
+/// Thư mục riêng theo người dùng và pipe. Tệp .norun do người vận hành quản lý.
 /// </summary>
-/// <remarks>
-/// 🚨 <b>Có hệ quả an toàn.</b> Máy tự chạy lại sau mất điện là tiện, nhưng cũng có nghĩa băng tải
-/// có thể quay khi không ai đứng cạnh. Hai chốt chặn:
-/// <list type="number">
-/// <item><b>Chốt 1</b> — <c>lastCleanState = Faulted</c> thì khởi động ở <c>Stopped</c>: máy vừa
-/// hỏng vì logic, tự chạy lại chỉ tạo vòng lặp fault.</item>
-/// <item><b>Chốt 2</b> — có tệp <c>.norun</c> thì luôn khởi động ở <c>Stopped</c>: phanh tay cho
-/// thợ bảo trì, tạo được bằng tay, không cần Studio.</item>
-/// </list>
-/// </remarks>
-public class DeploymentStore
+public sealed class DeploymentStore
 {
     public const string NoRunFileName = ".norun";
+    // Các đối tượng Store cùng thư mục dùng chung khóa trong tiến trình. Giới hạn số khóa
+    // cả khi người dùng mở nhiều dự án. Luồng quét không đọc tệp theo chu kỳ.
+    private static readonly object[] Gates = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+    private readonly object _gate;
+    public string RootDirectory { get; }
+    public string NoRunFilePath => Path.Combine(RootDirectory, NoRunFileName);
+    public bool HasNoRunFile => Path.Exists(NoRunFilePath);
+    internal bool RunBlocked => MarkerPresentOrInaccessible(NoRunFilePath);
+    public string BackupPath => Path.Combine(RootDirectory, "previous.dbiplc");
+    public bool HasBackup => File.Exists(BackupPath);
+    private string AssemblyPath => Path.Combine(RootDirectory, "program.dll");
+    private string ChecksumPath => Path.Combine(RootDirectory, "program.sha256");
+    private string ManifestPath => Path.Combine(RootDirectory, "manifest.json");
+    private string InhibitPath => Path.Combine(RootDirectory, ".inhibit");
+    public bool HasDeployment => MarkerPresentOrInaccessible(ManifestPath) || MarkerPresentOrInaccessible(AssemblyPath)
+        || MarkerPresentOrInaccessible(ChecksumPath) || MarkerPresentOrInaccessible(BackupPath);
 
-    private const string AssemblyFileName = "program.dll";
-    private const string ChecksumFileName = "program.sha256";
-    private const string ManifestFileName = "manifest.json";
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    // Dùng khi quyết định RUN. Path.Exists dùng cho hiển thị, không phân biệt được lỗi truy cập.
+    private static bool MarkerPresentOrInaccessible(string path)
     {
-        WriteIndented = true,
-        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
-    };
+        try { _ = File.GetAttributes(path); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+    }
 
-    private readonly string _root;
-
-    /// <param name="rootDirectory">
-    /// Để <c>null</c> dùng <c>%PROGRAMDATA%/DBI.Runtime/last-deploy</c>. Test truyền thư mục tạm.
-    /// </param>
     public DeploymentStore(string? rootDirectory = null)
     {
-        _root = rootDirectory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "DBI.Runtime", "last-deploy");
+        RootDirectory = Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(rootDirectory ?? DefaultDirectory(ProtocolConstants.DefaultPipeName)));
+        int hash = StringComparer.OrdinalIgnoreCase.GetHashCode(RootDirectory);
+        _gate = Gates[(uint)hash % Gates.Length];
     }
 
-    public string RootDirectory => _root;
+    public static string DefaultDirectory(string pipeName) => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "DBI.SoftPLC", "Runtime", pipeName, "last-deploy");
 
-    /// <summary>⚠️ Chốt chặn 2 — phanh tay bảo trì. Có tệp này thì không bao giờ tự chạy.</summary>
-    public bool HasNoRunFile => File.Exists(Path.Combine(_root, NoRunFileName));
+    public void Save(byte[] assemblyBytes, IEnumerable<TagRoute> routes, IEnumerable<DeviceSpec> devices, bool autoStart) =>
+        Save(new DeployRequest(assemblyBytes, routes.ToList(), devices.ToList(),
+            Settings: new ControllerSettings(AutoStart: autoStart)));
 
-    public string NoRunFilePath => Path.Combine(_root, NoRunFileName);
-
-    public void Save(byte[] assemblyBytes, IEnumerable<TagRoute> routes, IEnumerable<DeviceSpec> devices, bool autoStart)
+    public DeploymentManifest Save(DeployRequest program)
     {
-        Directory.CreateDirectory(_root);
+        lock (_gate)
+        {
+            var bundle = DeploymentBundle.Create(program);
+            var old = Load();
+            if (old is not null && old.Manifest.Revision != bundle.Revision)
+                DeploymentBundle.Create(old.ToRequest()).Write(BackupPath);
 
-        File.WriteAllBytes(Path.Combine(_root, AssemblyFileName), assemblyBytes);
-        File.WriteAllText(Path.Combine(_root, ChecksumFileName), Sha256(assemblyBytes));
-
-        WriteManifest(new DeploymentManifest(
-            routes.ToList(), devices.ToList(), DateTimeOffset.UtcNow, RuntimeState.Stopped, autoStart));
+            AtomicFile.WriteText(InhibitPath, "deploy");
+            var manifest = new DeploymentManifest(
+                bundle.Program.TagRoutes, bundle.Program.Devices, DateTimeOffset.UtcNow, RuntimeState.Stopped,
+                program.Settings ?? throw new InvalidOperationException("Thiếu cấu hình chu kỳ."),
+                program.ProjectName, bundle.Revision);
+            AtomicFile.Write(AssemblyPath, program.AssemblyBytes);
+            AtomicFile.WriteText(ChecksumPath, Convert.ToHexString(SHA256.HashData(program.AssemblyBytes)));
+            WriteManifest(manifest);
+            return manifest;
+        }
     }
 
-    /// <summary>
-    /// Ghi trạng thái sạch gần nhất.
-    /// </summary>
-    /// <remarks>
-    /// Gọi <b>mỗi khi đổi trạng thái</b>, không phải lúc tắt máy: mất điện thì không có "lúc tắt"
-    /// nào để kịp ghi.
-    /// </remarks>
-    public void UpdateLastCleanState(RuntimeState state)
+    internal void InhibitAutoStart(string reason)
     {
-        var manifest = ReadManifest();
-        if (manifest is null) return;
-
-        WriteManifest(manifest with { LastCleanState = state });
+        lock (_gate) AtomicFile.WriteText(InhibitPath, reason);
     }
 
-    /// <summary>
-    /// Đọc lần deploy gần nhất. Trả <c>null</c> khi chưa có, thiếu tệp, hoặc <b>checksum sai</b> —
-    /// nạp một DLL đã hỏng xuống máy công nghiệp nguy hiểm hơn nhiều so với việc không chạy gì.
-    /// </summary>
+    private const string Changed = "Dữ liệu chương trình trên đĩa đã thay đổi hoặc hỏng. Kiểm tra và nạp lại ở STOP.";
+
+    internal void VerifyBeforeRun(DeploymentManifest expected)
+    {
+        lock (_gate)
+        {
+            // Đặt khóa trước cả kết nối PLC và OnStart. Chỉ bỏ khóa sau khi xác nhận lại bộ tệp.
+            AtomicFile.WriteText(InhibitPath, "starting");
+            RequireManifest(Load()?.Manifest, expected);
+        }
+    }
+
+    private static DeploymentManifest RequireManifest(DeploymentManifest? current, DeploymentManifest? expected)
+    {
+        // Cùng mã biên dịch vẫn có thể khác lần nạp, trạng thái cuối hoặc dữ liệu RETAIN.
+        if (current == null || (expected != null && Hash(current) != Hash(expected)))
+            throw new InvalidDataException(Changed);
+        return current;
+    }
+
+    public DeploymentManifest UpdateLastCleanState(RuntimeState state, RetainSnapshot? checkpoint = null,
+        DeploymentManifest? expected = null)
+    {
+        lock (_gate)
+        {
+            // Trạng thái Fault/Stop phải chặn tự chạy kể cả khi cập nhật manifest bị gián đoạn.
+            if (state != RuntimeState.Running) AtomicFile.WriteText(InhibitPath, state.ToString());
+            // Luôn xác nhận cả DLL và checksum trước khi đổi trạng thái, kể cả STOP/Reset.
+            // Nếu gói hỏng, giữ khóa và bản ghi cũ để người vận hành có thể kiểm tra và nạp lại.
+            var manifest = RequireManifest(Load()?.Manifest, expected);
+            if (checkpoint != null && (state != RuntimeState.Stopped || !checkpoint.IsValidFor(manifest.TagRoutes)))
+                throw new InvalidDataException("Bản ghi RETAIN không khớp với chương trình ở STOP.");
+            bool review = checkpoint == null && state != RuntimeState.Running &&
+                (manifest.ReviewRetain || manifest.LastCleanState is RuntimeState.Running or RuntimeState.Faulted ||
+                    state == RuntimeState.Faulted) && manifest.TagRoutes.Any(t => t.Retain);
+            var next = manifest with
+            {
+                LastCleanState = state, Retained = checkpoint ?? manifest.Retained, ReviewRetain = review
+            };
+            WriteManifest(next);
+            if (state == RuntimeState.Running) File.Delete(InhibitPath);
+            return next;
+        }
+    }
+
     public StoredDeployment? Load()
     {
-        string assemblyPath = Path.Combine(_root, AssemblyFileName);
-        string checksumPath = Path.Combine(_root, ChecksumFileName);
-
-        if (!File.Exists(assemblyPath) || !File.Exists(checksumPath)) return null;
-
-        var manifest = ReadManifest();
-        if (manifest is null) return null;
-
-        byte[] bytes = File.ReadAllBytes(assemblyPath);
-        string expected = File.ReadAllText(checksumPath).Trim();
-
-        if (!string.Equals(Sha256(bytes), expected, StringComparison.OrdinalIgnoreCase))
-            return null;
-
-        return new StoredDeployment(bytes, manifest);
+        lock (_gate)
+        {
+            try
+            {
+                var manifest = ReadManifest();
+                if (manifest is null || !File.Exists(AssemblyPath) || !File.Exists(ChecksumPath)) return null;
+                byte[] bytes;
+                using (var dll = OpenSnapshot(AssemblyPath))
+                {
+                    if (dll.Length is 0 or > 32 * 1024 * 1024) return null;
+                    bytes = new byte[(int)dll.Length];
+                    dll.ReadExactly(bytes);
+                }
+                var checksum = ReadText(ChecksumPath, 128);
+                if (Convert.ToHexString(SHA256.HashData(bytes)) != checksum?.Trim()) return null;
+                var result = new StoredDeployment(bytes, manifest);
+                return DeploymentBundle.Create(result.ToRequest()).Revision == manifest.Revision ? result : null;
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException)
+            {
+                return null;
+            }
+        }
     }
 
-    /// <summary>
-    /// Trạng thái Runtime nên khởi động vào, sau khi qua cả hai chốt chặn an toàn.
-    /// </summary>
     public RuntimeState DecideStartupState(StoredDeployment? deployment)
     {
-        if (deployment is null) return RuntimeState.NoProgram;       // chưa deploy, hoặc checksum sai
-        if (HasNoRunFile) return RuntimeState.Stopped;               // ⚠️ chốt chặn 2
-        if (deployment.Manifest.LastCleanState == RuntimeState.Faulted) return RuntimeState.Stopped;  // ⚠️ chốt chặn 1
-        if (!deployment.Manifest.AutoStart) return RuntimeState.Stopped;
-
-        return deployment.Manifest.LastCleanState == RuntimeState.Running
-            ? RuntimeState.Running
-            : RuntimeState.Stopped;
+        if (deployment is null) return RuntimeState.NoProgram;
+        return deployment.Manifest is { LastCleanState: RuntimeState.Running, AutoStart: true }
+            && !deployment.Manifest.TagRoutes.Any(t => t.Retain)
+            && !RunBlocked && !MarkerPresentOrInaccessible(InhibitPath) ? RuntimeState.Running : RuntimeState.Stopped;
     }
 
     public void Clear()
     {
-        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+        lock (_gate)
+        {
+            if (!Directory.Exists(RootDirectory)) return;
+            foreach (string path in new[] { AssemblyPath, ChecksumPath, ManifestPath, BackupPath, InhibitPath })
+                File.Delete(path);
+        }
+    }
+
+    // Đóng tệp trước khi parse để rút ngắn thời gian giữ handle trên Windows.
+    private static FileStream OpenSnapshot(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+
+    private static string? ReadText(string path, int maximumBytes)
+    {
+        using var stream = OpenSnapshot(path);
+        if (stream.Length == 0 || stream.Length > maximumBytes) return null;
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 
     private DeploymentManifest? ReadManifest()
     {
-        string path = Path.Combine(_root, ManifestFileName);
-        if (!File.Exists(path)) return null;
-
-        try
-        {
-            return JsonSerializer.Deserialize<DeploymentManifest>(File.ReadAllText(path), JsonOptions);
-        }
-        catch (JsonException)
-        {
+        if (!File.Exists(ManifestPath) || ReadText(ManifestPath, ProtocolConstants.MaxMessageBytes) is not { } text)
             return null;
-        }
+        var envelope = ProtocolJson.Deserialize<ManifestFile>(text);
+        if (envelope?.Content is not { Settings: not null, TagRoutes: not null, Devices: not null } content
+            || content.Settings.Validate() != null || content.TagRoutes.Any(r => r is null)
+            || content.ProjectName == null || content.Revision is not { Length: 64 } || !Enum.IsDefined(content.LastCleanState)
+            || content.Devices.Any(d => d?.Settings is null) || envelope.Checksum != Hash(content)
+            || content.Retained?.IsValidFor(content.TagRoutes) == false) return null;
+        return content;
     }
 
-    private void WriteManifest(DeploymentManifest manifest)
-    {
-        Directory.CreateDirectory(_root);
-        File.WriteAllText(
-            Path.Combine(_root, ManifestFileName),
-            JsonSerializer.Serialize(manifest, JsonOptions));
-    }
+    private void WriteManifest(DeploymentManifest manifest) =>
+        AtomicFile.WriteText(ManifestPath, ProtocolJson.Serialize(new ManifestFile(manifest, Hash(manifest))));
 
-    private static string Sha256(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+    private static string Hash(DeploymentManifest manifest) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(manifest, ProtocolJson.Options)));
+
+    private sealed record ManifestFile(DeploymentManifest Content, string Checksum);
 }

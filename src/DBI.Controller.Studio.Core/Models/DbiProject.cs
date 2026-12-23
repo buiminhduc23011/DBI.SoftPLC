@@ -77,7 +77,29 @@ public class RuntimeTarget
     /// không tự chạy sau Fault, và tệp phanh tay <c>.norun</c>.
     /// </summary>
     [JsonPropertyName("autoStart")]
-    public bool AutoStart { get; set; } = true;
+    public bool AutoStart { get; set; }
+
+    [JsonPropertyName("watchdogMs")]
+    public int WatchdogMs { get; set; } = 100;
+
+    [JsonPropertyName("watchdogSensitivity")]
+    public int WatchdogSensitivity { get; set; } = 3;
+
+    [JsonPropertyName("ioTimeoutMs")]
+    public int IoTimeoutMs { get; set; } = 1000;
+
+    internal void Apply(Protocol.ControllerSettings value)
+    {
+        PipeName = value.PipeName;
+        ScanIntervalMs = value.ScanIntervalMs;
+        WatchdogMs = value.WatchdogMs;
+        WatchdogSensitivity = value.WatchdogSensitivity;
+        IoTimeoutMs = value.IoTimeoutMs;
+        AutoStart = value.AutoStart;
+    }
+
+    public Protocol.ControllerSettings ToSettings() =>
+        new(ScanIntervalMs, AutoStart, WatchdogMs, WatchdogSensitivity, IoTimeoutMs, PipeName);
 }
 
 /// <summary>Một thiết bị phần cứng (hoặc giả lập) mà tag trỏ tới.</summary>
@@ -116,6 +138,10 @@ public class Tag
     [JsonPropertyName("direction")]
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public TagDirection Direction { get; set; } = TagDirection.Input;
+
+    [JsonPropertyName("retain")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Retain { get; set; }
 
     /// <summary>Rỗng khi <see cref="Direction"/> = <see cref="TagDirection.Memory"/>.</summary>
     [JsonPropertyName("device")]

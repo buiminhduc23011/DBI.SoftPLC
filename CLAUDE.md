@@ -1,6 +1,6 @@
 # DBI.SoftPLC — Hướng dẫn cho AI agent
 
-**Soft PLC Runtime viết bằng C#/.NET** — thay Ladder/ST bằng C# thuần, giữ chu kỳ scan tất định 20ms.
+**Soft PLC Runtime viết bằng C#/.NET** — thay Ladder/ST bằng C# thuần, chu kỳ quét mặc định 20 ms, thời gian thực mềm trên Windows.
 
 ---
 
@@ -18,32 +18,26 @@ Tài liệu nền (chỉ đọc khi cần): [docs/BRIEF.md](docs/BRIEF.md) · [d
 ## ⚙️ Điều kiện tiên quyết — kiểm tra TRƯỚC khi code
 
 ```powershell
-# Repo anh em DBI.Drivers PHẢI nằm cạnh repo này
-Test-Path ..\DBI.Drivers\DBI.Drivers.Modbus\DBI.Drivers.Modbus.csproj   # phải True
-
-dotnet build DBI.Controller.slnx --nologo    # baseline: 0 Warning, 0 Error
-dotnet test  DBI.Controller.slnx --nologo
+Get-Content .\libs\SHA256SUMS.txt
+dotnet build DBI.Controller.slnx -c Release -warnaserror -m:4
+dotnet test tests/DBI.Controller.Tests -c Release --no-build
 ```
 
-```
-GitHub/
-├── DBI.SoftPLC/     ← repo này
-└── DBI.Drivers/     ← BẮT BUỘC clone cạnh, 4 driver tham chiếu ra đây
-```
-
-Thiếu `DBI.Drivers` → restore fail. Đó là lỗi môi trường, không phải lỗi code.
+Các adapter dùng DLL trong `libs\`. Chỉ cần repo DBI.Drivers khi thay đổi client giao thức. Dùng `.\scripts\sync-driver-libs.ps1 -Source ..\DBI.Drivers` để cập nhật DLL và SHA-256. Xem [README](README.md) và [vận hành](docs/OPERATIONS.md).
 
 ---
 
 ## Cấu trúc
 
-Mọi project là **net10.0**, riêng `DBI.Controller.Studio` là `net10.0-windows` (WPF).
+Mặc định **net10.0**. Studio, Panel và các bài kiểm thử WPF dùng **net10.0-windows**.
 
 | Project | Vai trò |
 |---|---|
 | `DBI.Controller.Core` | `IMemoryImage`, `IDriver`, `MemorySnapshot`, `TagRoute`, `DeviceSpec` |
 | `DBI.Controller.SDK` | `ControllerProgram`, `IOContainer`, Primitives (Ton/Tof/Tp/CTU/CTD/Edge) |
 | `DBI.Controller.Protocol` | Contract IPC Studio ↔ Runtime. **Không** tham chiếu Runtime/Studio |
+| `DBI.Controller.Builder` | CLI để build, khôi phục nguồn và xuất ZIP, gói boot, EXE cài đặt |
+| `DBI.Controller.Panel` | Giao diện vận hành độc lập trong ZIP/EXE xuất ra. Kết nối kênh IPC giới hạn, vòng quét chạy trong tiến trình Runtime |
 | `DBI.Controller.Runtime` | `RuntimeHost`, `IpcServer`, `ScanEngine`, `DriverManager`, `SafetyCatch` |
 | `DBI.Controller.Studio.Core` | Mô hình project, `ProjectService`, validation — **không** phụ thuộc WPF |
 | `DBI.Controller.Studio` | WPF IDE kiểu TIA Portal |
@@ -70,7 +64,7 @@ Mọi project là **net10.0**, riêng `DBI.Controller.Studio` là `net10.0-windo
 | B-3 | `_intValues`/`_floatValues` **không** double-buffer | ✅ phase-00 gỡ. |
 | B-4 | `Program.Main` **không bao giờ** gọi `SetProgram()`/`Start()` | ✅ phase-02 gỡ. `RuntimeHost` + `IpcServer`. |
 | B-5 | Không có bảng định tuyến tag→device | ✅ phase-02 gỡ. `TagRoutingTable`, mỗi driver chỉ nhận route của mình. |
-| B-6 | 4 driver phần cứng **chỉ hỗ trợ `bool`** | 🟡 Còn lại. Nhưng **hết im lặng**: gặp tag Int/Real thì ghi `LastError` rõ ràng. Task 09.0 xử lý. `SimulationDriver` đã đủ 3 kiểu. |
+| B-6 | Bool, Int và Real | Đã bổ sung theo từng vùng nhớ. Xem bảng địa chỉ trong [OPERATIONS](docs/OPERATIONS.md). |
 
 ### Ba điều dễ vấp, đã có test canh
 
@@ -84,7 +78,7 @@ Mọi project là **net10.0**, riêng `DBI.Controller.Studio` là `net10.0-windo
 
 Đây là phần mềm điều khiển máy công nghiệp. Hai chỗ có thể gây tai nạn vật lý:
 
-- **Force I/O** (phase-11) — ghi đè tín hiệu thật. Dialog xác nhận có checkbox bắt buộc, **không** có "đừng hỏi lại". Fault → xoá sạch force.
+- **Force I/O** (phase-11) — ghi đè tín hiệu thật. Dialog xác nhận có checkbox bắt buộc, **không** có "đừng hỏi lại". Fault → xoá sạch force. Ghi hoặc Force thực hiện ở ranh giới vòng quét. Giữ kiểm tra RunId và mã phiên bản khi thay đổi IPC.
 - **Autostart** (ADR-005) — máy tự chạy sau mất điện. Hai chốt chặn: không tự chạy sau Fault; tệp phanh tay `.norun`.
 
 Khi sửa hai vùng này: **an toàn thắng tiện lợi**, luôn luôn.

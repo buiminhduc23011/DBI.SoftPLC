@@ -5,9 +5,16 @@ namespace DBI.Controller.Protocol;
 public static class ProtocolConstants
 {
     /// <summary>Tăng khi phá tương thích. Handshake từ chối nếu hai bên lệch.</summary>
-    public const int ProtocolVersion = 1;
+    public const int ProtocolVersion = 2;
 
     public const string DefaultPipeName = "DBI.Runtime";
+
+    public static string RuntimeMutex(string pipeName) => @"Global\DBI.SoftPLC." + pipeName.ToUpperInvariant();
+
+    public static bool IsValidPipeName(string? name) =>
+        name is { Length: > 0 and <= 96 } && !name.StartsWith("DBI.Panel.", StringComparison.OrdinalIgnoreCase)
+        && !name.EndsWith('.') && name is not "." and not ".."
+        && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_');
     public const int DefaultTcpPort = 5580;
 
     /// <summary>Kênh push khi Runtime gặp lỗi chương trình người dùng.</summary>
@@ -30,7 +37,7 @@ public enum RuntimeState
 
     Running,
 
-    /// <summary>Logic người dùng ném lỗi. Output đã xả về safe state. Cần <see cref="CommandType.Reset"/>.</summary>
+    /// <summary>Đã yêu cầu dừng I/O vì lỗi. Kiểm tra xác nhận của thiết bị. Cần <see cref="CommandType.Reset"/>.</summary>
     Faulted
 }
 
@@ -48,10 +55,30 @@ public enum CommandType
     GetForceList,
     GetDeviceStates,
     TestDeviceConnection,
-    WriteTag
+    WriteTag,
+    GetEvents,
+    Rollback,
+    SetSimulationInput,
+    Shutdown,
+    GetCycles,
+    GetPanelSnapshot,
+    StartTrace,
+    ReadTrace,
+    StopTrace,
+    ReleaseAllForces,
+    GetDeploymentInfo,
+    GetDiagnostics
 }
 
-public record IpcRequest(string RequestId, CommandType Type, string? PayloadJson);
+/// <summary>Đích đã hiển thị cho người xác nhận. STOP luôn độc lập với thông tin này.</summary>
+public sealed record CommandTarget(Guid RunId, RuntimeState State, string? Revision)
+{
+    public static CommandTarget From(StatusResponse status) => new(status.RunId, status.State, status.Revision);
+    public bool Matches(StatusResponse? status) => status is { Transition: null } &&
+        status.RunId == RunId && status.State == State && status.Revision == Revision;
+}
+
+public record IpcRequest(string RequestId, CommandType Type, string? PayloadJson, CommandTarget? Target = null);
 
 public record IpcResponse(string RequestId, bool Ok, string? PayloadJson, string? Error)
 {
@@ -77,13 +104,80 @@ public record StatusResponse(
     double LastScanMs,
     double MaxScanMs,
     double JitterMs,
-    string? FaultMessage);
+    string? FaultMessage,
+    ControllerSettings? Settings = null,
+    string? ProjectName = null,
+    string? Revision = null,
+    DateTimeOffset? DeployedAt = null,
+    double MaxJitterMs = 0,
+    double AverageJitterMs = 0,
+    long OverrunCount = 0,
+    long MissedCycles = 0,
+    int ForceCount = 0,
+    bool CanRollback = false,
+    bool Maintenance = false,
+    string? StorageError = null,
+    string? Transition = null,
+    long Sequence = 0,
+    Guid RunId = default,
+    RetainInfo? Retain = null);
+
+public sealed record RetainInfo(int Count, DateTimeOffset? SavedAt, bool ReviewRequired)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Description => $"RETAIN · {Count} tag · " +
+        (SavedAt is { } stamp ? $"lưu lúc {stamp.ToLocalTime():dd/MM/yyyy HH:mm:ss}" : "chưa có lần lưu, mặc định bằng 0");
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Warning => ReviewRequired ? "Lượt trước bị gián đoạn. Kiểm tra " + Description + " trước khi RUN." : null;
+}
+
+/// <summary>Đọc từ bộ đệm Runtime. Không gửi mã nguồn, assembly, cấu hình thiết bị hay giá trị tag.</summary>
+public sealed record RuntimeDiagnostics(DateTimeOffset CapturedAt, string Pipe, string RuntimeVersion,
+    string Platform, string Framework, int ProcessorCount, StatusResponse Status, CycleBatch Cycles,
+    IReadOnlyList<DeviceStateInfo> Devices, IReadOnlyList<RuntimeEvent> Events);
+
+public sealed record CycleRequest(Guid RunId, long AfterCycle = 0);
+
+public readonly record struct CycleSample(DateTimeOffset Time, long Cycle, double Scan, double Jitter,
+    long Overruns, long Missed);
+
+public sealed record CycleBatch(Guid RunId, IReadOnlyList<CycleSample> Samples)
+{
+    public const int Capacity = 2048;
+}
+
+public sealed record ControllerSettings(
+    int ScanIntervalMs = 20,
+    bool AutoStart = false,
+    int WatchdogMs = 100,
+    int WatchdogSensitivity = 3,
+    int IoTimeoutMs = 1000,
+    string PipeName = ProtocolConstants.DefaultPipeName)
+{
+    public string? Validate()
+    {
+        if (!ProtocolConstants.IsValidPipeName(PipeName)) return "Tên pipe chỉ dùng chữ ASCII, số, dấu chấm, _ và -.";
+        if (ScanIntervalMs is < 1 or > 60000) return "Chu kỳ quét phải nằm trong 1–60000 ms.";
+        if (WatchdogMs is < 1 or > 60000) return "Watchdog phải nằm trong 1–60000 ms.";
+        if (WatchdogSensitivity is < 1 or > 100) return "Độ nhạy watchdog phải nằm trong 1–100.";
+        if (IoTimeoutMs < ScanIntervalMs || IoTimeoutMs > 120000)
+            return "Thời hạn I/O phải từ một chu kỳ quét tới 120000 ms.";
+        return null;
+    }
+}
+
+public sealed record RuntimeEvent(DateTimeOffset Time, string Level, string Action, string Message);
+public sealed record EventLogResponse(IReadOnlyList<RuntimeEvent> Events);
 
 public record DeployRequest(
     byte[] AssemblyBytes,
     List<TagRoute> TagRoutes,
     List<DeviceSpec> Devices,
-    SwapMode Mode = SwapMode.ColdRestart);
+    SwapMode Mode = SwapMode.ColdRestart,
+    ControllerSettings? Settings = null,
+    string ProjectName = "",
+    bool StartAfterDeploy = true);
 
 /// <summary>ADR-004 — v1 chỉ hỗ trợ <see cref="ColdRestart"/>.</summary>
 public enum SwapMode { ColdRestart, HotReload }
@@ -98,15 +192,23 @@ public static class ErrorCodes
     public const string AssemblyLoadFailed = "E_ASSEMBLY_LOAD_FAILED";
     public const string UnknownDriver = "E_UNKNOWN_DRIVER";
     public const string AlreadyConnected = "E_ALREADY_CONNECTED";
+    public const string InvalidConfiguration = "E_CONFIG";
+    public const string DeployFailed = "E_DEPLOY";
 }
 
 public record SubscribeTagsRequest(List<string> TagNames);
 
 public record TagValueUpdate(string TagName, string ValueJson, long TimestampMs);
 
-public record TagValueBatch(List<TagValueUpdate> Updates);
+/// <summary>Chỉ hiển thị giá trị trong đúng lượt chạy và trạng thái chốt ảnh I/O.</summary>
+public record TagValueBatch(List<TagValueUpdate> Updates, Guid RunId, RuntimeState State, string? Revision)
+{
+    public bool Matches(StatusResponse? status) =>
+        status is { Transition: null } && status.RunId == RunId && State == status.State && Revision == status.Revision;
+}
 
-public record DeviceStateInfo(string DriverId, string State, string? LastError);
+public record DeviceStateInfo(string DriverId, string State, string? LastError,
+    double? AgeMs = null, long Exchanges = 0, double? DurationMs = null);
 
 public record DeviceStatesResponse(List<DeviceStateInfo> Devices);
 
@@ -122,7 +224,7 @@ public record TestConnectionResponse(bool Ok, string? Error);
 /// Ghi MỘT lần vào tag từ Watch Table (phase-10) — khác <see cref="ForceTagRequest"/> ở chỗ
 /// Force giữ giá trị liên tục, còn ghi thường logic có thể ghi đè ở chu kỳ sau.
 /// </summary>
-public record WriteTagRequest(string TagName, string ValueJson);
+public record WriteTagRequest(string TagName, string ValueJson, Guid RunId = default);
 
 public record WriteTagResponse(bool Ok, string? Error);
 
@@ -130,8 +232,9 @@ public record FaultNotification(string Message, string? StackTrace, long Occurre
 
 // ── Force I/O (phase-11) ─────────────────────────────────────────────────────────
 
-public record ForceTagRequest(string TagName, string ValueJson, bool Enable);
+public record ForceTagRequest(string TagName, string ValueJson, bool Enable, Guid RunId = default);
 
+public record ReleaseForcesRequest(Guid RunId, List<ForceInfo> Expected);
 public record ForceInfo(string TagName, string ValueJson);
 
 public record ForceListResponse(List<ForceInfo> Forces);

@@ -3,7 +3,7 @@ using DBI.Controller.Studio.Core.Models;
 
 namespace DBI.Controller.Studio.Core.Services;
 
-public enum IssueSeverity { Error, Warning }
+public enum IssueSeverity { Error, Warning, Information }
 
 /// <summary>Một vấn đề tìm thấy khi kiểm tra project. Hiển thị ở Inspector tab Information (phase-04).</summary>
 /// <param name="Severity">Error chặn biên dịch/deploy; Warning chỉ nhắc.</param>
@@ -49,14 +49,18 @@ public static class ProjectValidator
         return issues;
     }
 
-    private static void ValidateTags(DbiProject project, List<ValidationIssue> issues)
+    internal static void ValidateTags(DbiProject project, List<ValidationIssue> issues)
     {
         // MemorySnapshot dùng OrdinalIgnoreCase, nên "Motor" và "motor" là CÙNG một tag lúc chạy.
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var devices = new HashSet<string>(project.Devices.Select(d => d.Name), StringComparer.OrdinalIgnoreCase);
+        var properties = new Dictionary<string, string>(StringComparer.Ordinal);
 
         foreach (var tag in project.AllTags())
         {
+            if (!Enum.IsDefined(tag.Direction) || !Enum.IsDefined(tag.DataType))
+                issues.Add(new ValidationIssue(IssueSeverity.Error, $"Tag '{tag.Name}' có kiểu hoặc hướng không hợp lệ.", tag.Name));
+
             if (string.IsNullOrWhiteSpace(tag.Name) || !IsValidTagName(tag.Name))
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Error,
@@ -67,6 +71,14 @@ public static class ProjectValidator
                 issues.Add(new ValidationIssue(IssueSeverity.Error,
                     $"Tên tag '{tag.Name}' trùng với từ khoá C#. Vui lòng đổi tên khác.", tag.Name));
             }
+
+            string property = IoCodeGenerator.SanitizePropertyName(tag.Name);
+            if (property is "IOContainer" or "_memoryImage" or "Item" or "GetBool" or "SetBool" or
+                "GetInt" or "SetInt" or "GetFloat" or "SetFloat")
+                issues.Add(new(IssueSeverity.Error, $"Tên '{tag.Name}' trùng thành viên SDK IO.{property}.", tag.Name));
+            if (!properties.TryAdd(property, tag.Name) && properties[property] != tag.Name)
+                issues.Add(new(IssueSeverity.Error,
+                    $"Các tên tag {properties[property]}, {tag.Name} cùng sinh IO.{property}.", tag.Name));
 
             if (!seen.Add(tag.Name))
             {
@@ -100,6 +112,9 @@ public static class ProjectValidator
 
         foreach (var block in project.Blocks)
         {
+            if (!Enum.IsDefined(block.Kind) || string.IsNullOrWhiteSpace(block.Name))
+                issues.Add(new ValidationIssue(IssueSeverity.Error, "Loại hoặc tên khối không hợp lệ.", block.Name));
+
             if (!seen.Add(block.Name))
             {
                 issues.Add(new ValidationIssue(IssueSeverity.Error,
@@ -109,13 +124,12 @@ public static class ProjectValidator
     }
 
     /// <summary>
-    /// Identifier C# hợp lệ: ký tự đầu là chữ cái hoặc '_', các ký tự sau là chữ/số/'_'.
-    /// Dùng phân loại Unicode giống đặc tả C# để tên tag tiếng Việt có dấu vẫn dùng được.
+    /// Tên tag có thể chứa khoảng trắng. Tên thuộc tính C# được tạo bởi IoCodeGenerator.
     /// </summary>
     public static bool IsValidTagName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return false;
-        return !name.Any(c => c == '"' || c == '\n' || c == '\r' || c == '\t' || c == '\\');
+        return name.Length <= 128 && name == name.Trim() && !name.Any(c => char.IsControl(c) || c == '"' || c == '\n' || c == '\r' || c == '\t' || c == '\\');
     }
 
     public static bool IsValidCSharpIdentifier(string? name)

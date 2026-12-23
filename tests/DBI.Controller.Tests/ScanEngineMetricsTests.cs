@@ -41,6 +41,27 @@ public class ScanEngineMetricsTests
         return engine;
     }
 
+    [Theory]
+    [InlineData(20, 100, 3, 300)]
+    [InlineData(20, 5, 2, 40)]
+    [InlineData(3000, 500, 1, 6000)]
+    [InlineData(60000, 60000, 100, 6000000)]
+    public void OmittedScanIsCheckedBeforeRearmingEvenIfTheSupervisorAlsoWokeUpLate(
+        int periodMs, int budgetMs, int sensitivity, int allowedMs)
+    {
+        var watchdog = new ScanWatchdog(periodMs, budgetMs, sensitivity);
+        long first = Stopwatch.GetTimestamp();
+        long deadline = first + Stopwatch.Frequency * allowedMs / 1000;
+        Assert.Equal(deadline, first + watchdog.StartLimit);
+        watchdog.CheckStart(first, deadline);
+        var expired = Assert.Throws<TimeoutException>(() => watchdog.CheckStart(first, deadline + 1));
+        Assert.Contains("Watchdog", expired.Message);
+        watchdog.CheckExecution(watchdog.Budget, sensitivity - 1);
+        if (sensitivity > 1) watchdog.CheckExecution(watchdog.ExecutionLimit, 0);
+        Assert.Throws<TimeoutException>(() => watchdog.CheckExecution(watchdog.ExecutionLimit + 1, 0));
+        Assert.Throws<TimeoutException>(() => watchdog.CheckExecution(watchdog.Budget + 1, sensitivity - 1));
+    }
+
     // ── Công thức jitter ─────────────────────────────────────────────────────────
 
     [Fact]
@@ -64,16 +85,33 @@ public class ScanEngineMetricsTests
     [Fact]
     public void ScanTime_DoDungThoiGianThucThiCuaLogic()
     {
-        var engine = NewEngine(new BusyProgram(TimeSpan.FromMilliseconds(8)), intervalMs: 20, out _);
+        const int workMs = 8, intervalMs = 20;
+        var engine = NewEngine(new BusyProgram(TimeSpan.FromMilliseconds(workMs)), intervalMs, out var safety);
 
         engine.Start();
-        Thread.Sleep(400);
-        engine.Stop();
+        try
+        {
+            Assert.True(SpinWait.SpinUntil(() => engine.Metrics.CycleCount >= 20, TimeSpan.FromSeconds(3)));
+        }
+        finally
+        {
+            engine.Stop();
+        }
 
+        Assert.False(safety.IsFaulted);
         var metrics = engine.Metrics;
+        var samples = engine.GetCycles(new(engine.RunId)).Samples;
+        Assert.Equal(metrics.CycleCount, (long)samples.Count);
+        Assert.Equal(samples[^1].Scan, metrics.LastScanMs);
+        Assert.Equal(samples.Max(s => s.Scan), metrics.MaxScanMs);
 
-        Assert.InRange(metrics.LastScanMs, 6, 20);
-        Assert.True(metrics.MaxScanMs >= metrics.LastScanMs);
+        // Windows có thể tạm dừng luồng ngay trong Execute, kể cả ở chu kỳ cuối.
+        // Kiểm tra thời gian xử lý điển hình và đếm riêng mọi lần vượt chu kỳ.
+        var scans = samples.Select(s => s.Scan).Order().ToArray();
+        Assert.All(scans, ms => Assert.True(ms >= workMs, $"Đo được {ms:F3} ms cho logic {workMs} ms."));
+        double median = scans[scans.Length / 2];
+        Assert.True(median < intervalMs, $"Trung vị thời gian xử lý {median:F3} ms, chu kỳ {intervalMs} ms.");
+        Assert.Equal(scans.LongCount(ms => ms > intervalMs), metrics.OverrunCount);
     }
 
     [Fact]
@@ -154,7 +192,7 @@ public class ScanEngineMetricsTests
         await using var fixture = new IpcFixture(scanIntervalMs: 20, pushIntervalMs: 100);
         await using var client = await fixture.ConnectClientAsync();
 
-        await client.SendAsync(IpcFixture.Request(CommandType.Deploy, SampleAssembly.Deploy()));
+        await client.SendAsync(fixture.Targeted(CommandType.Deploy, SampleAssembly.Deploy()));
         await client.SendAsync(IpcFixture.Request(
             CommandType.SubscribeTags,
             new SubscribeTagsRequest(new List<string> { "StartButton", "StopButton", "SensorProduct", "ConveyorRun" })));

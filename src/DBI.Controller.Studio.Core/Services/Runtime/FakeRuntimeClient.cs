@@ -21,6 +21,7 @@ public sealed class FakeRuntimeClient : IRuntimeClient
     private RuntimeClientState _state = RuntimeClientState.Disconnected;
     private RuntimeState _runtimeState = RuntimeState.NoProgram;
     private long _cycleCount;
+    private Guid _runId = Guid.NewGuid();
     private string? _faultMessage;
 
     public FakeRuntimeClient() => _uiContext = SynchronizationContext.Current;
@@ -77,6 +78,8 @@ public sealed class FakeRuntimeClient : IRuntimeClient
         if (DeployError is not null)
             return Task.FromResult(new DeployResult(false, DeployError));
 
+        _tags.Clear();
+        _forces.Clear();
         // Tag khai trong route xuất hiện ngay với giá trị mặc định, để Watch Table có gì mà hiện.
         foreach (var route in routes)
         {
@@ -92,6 +95,7 @@ public sealed class FakeRuntimeClient : IRuntimeClient
         foreach (var device in devices)
             DeviceStates.Add(new DeviceStateInfo(device.Name, nameof(ConnectionState.Connected), null));
 
+        _runId = Guid.NewGuid();
         _runtimeState = RuntimeState.Running;
         _cycleCount = 0;
         _faultMessage = null;
@@ -100,8 +104,52 @@ public sealed class FakeRuntimeClient : IRuntimeClient
         return Task.FromResult(DeployResult.Succeeded);
     }
 
-    public Task StartAsync(CancellationToken ct = default)
+    private DeploymentBundle? _bundle;
+
+    public async Task<DeployResult> DeployProjectAsync(DeployRequest request, CancellationToken ct = default, CommandTarget? target = null)
     {
+        var result = await DeployAsync(request.AssemblyBytes, request.TagRoutes, request.Devices, ct);
+        if (result.Ok)
+        {
+            _bundle = DeploymentBundle.Create(request);
+            if (!request.StartAfterDeploy) await StopAsync(ct); else PublishStatus();
+        }
+        return result;
+    }
+
+    public Task ShutdownAsync(CancellationToken ct = default, CommandTarget? target = null) => DisconnectAsync();
+    public Task RollbackAsync(CancellationToken ct = default, CommandTarget? target = null) => StopAsync(ct);
+    public Task<RuntimeDiagnostics> GetDiagnosticsAsync(CommandTarget target, CancellationToken ct = default) =>
+        Task.FromException<RuntimeDiagnostics>(new NotSupportedException("Cần kết nối Runtime để tạo báo cáo."));
+
+    public Task<DeploymentInfo> GetDeploymentInfoAsync(CommandTarget target, CancellationToken ct = default)
+    {
+        if (!target.Matches(LastStatus) || _bundle == null)
+            throw new InvalidOperationException("Phiên Runtime không khớp.");
+        var program = _bundle.Program;
+        return Task.FromResult(DeploymentInfo.Create(target,
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(program.AssemblyBytes)),
+            program.Devices, program.TagRoutes));
+    }
+
+    public Task<TraceCapture> StartTraceAsync(TraceSettings settings, CancellationToken ct = default) =>
+        Task.FromException<TraceCapture>(new NotSupportedException("Cần Runtime để ghi tín hiệu."));
+
+    public Task<TraceCapture> ReadTraceAsync(Guid traceId, bool stop = false, CancellationToken ct = default) =>
+        Task.FromException<TraceCapture>(new NotSupportedException("Cần Runtime để đọc bản ghi."));
+
+    public Task<CycleBatch> GetCyclesAsync(CycleRequest request, CancellationToken ct = default) =>
+        Task.FromResult(new CycleBatch(Guid.Empty, []));
+
+    public Task<IReadOnlyList<RuntimeEvent>> GetEventsAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<RuntimeEvent>>([]);
+
+    public Task<WriteTagResponse> SetSimulationInputAsync(string tagName, object value, CancellationToken ct = default) =>
+        WriteTagAsync(tagName, value, ct);
+
+    public Task StartAsync(CancellationToken ct = default, CommandTarget? target = null)
+    {
+        _runId = Guid.NewGuid();
         _runtimeState = RuntimeState.Running;
         PublishStatus();
         return Task.CompletedTask;
@@ -109,6 +157,7 @@ public sealed class FakeRuntimeClient : IRuntimeClient
 
     public Task StopAsync(CancellationToken ct = default)
     {
+        _forces.Clear();
         _runtimeState = RuntimeState.Stopped;
 
         // Dừng máy là xả output — giả lập cũng phải phản ánh đúng để UI không nói dối.
@@ -119,9 +168,10 @@ public sealed class FakeRuntimeClient : IRuntimeClient
         return Task.CompletedTask;
     }
 
-    public Task ResetAsync(CancellationToken ct = default)
+    public Task ResetAsync(CancellationToken ct = default, CommandTarget? target = null)
     {
         _faultMessage = null;
+        _forces.Clear();
         _runtimeState = RuntimeState.Stopped;
         PublishStatus();
         return Task.CompletedTask;
@@ -151,6 +201,15 @@ public sealed class FakeRuntimeClient : IRuntimeClient
         if (enable) { _forces[tagName] = value; SetTagValue(tagName, value); }
         else _forces.Remove(tagName);
         return Task.FromResult(true);
+    }
+
+    public Task ReleaseAllForcesAsync(IReadOnlyList<ForceInfo> expected, CancellationToken ct = default)
+    {
+        if (_forces.Count != expected.Count || expected.Any(f => !_forces.TryGetValue(f.TagName, out var value) ||
+            ProtocolJson.Serialize(value) != f.ValueJson))
+            throw new InvalidOperationException("Danh sách Force đã thay đổi.");
+        _forces.Clear();
+        return Task.CompletedTask;
     }
 
     public Task<IReadOnlyList<ForceInfo>> GetForcesAsync(CancellationToken ct = default) =>
@@ -199,6 +258,7 @@ public sealed class FakeRuntimeClient : IRuntimeClient
     public void SimulateFault(string message)
     {
         _faultMessage = message;
+        _forces.Clear();
         _runtimeState = RuntimeState.Faulted;
 
         Raise(FaultOccurred, new FaultNotification(
@@ -230,7 +290,8 @@ public sealed class FakeRuntimeClient : IRuntimeClient
 
     private void PublishStatus()
     {
-        LastStatus = new StatusResponse(_runtimeState, _cycleCount, 1.2, 2.4, 0.1, _faultMessage);
+        LastStatus = new StatusResponse(_runtimeState, _cycleCount, 1.2, 2.4, 0.1, _faultMessage,
+            _bundle?.Program.Settings, _bundle?.Program.ProjectName, _bundle?.Revision, ForceCount: _forces.Count, RunId: _runId);
         Raise(StatusUpdated, LastStatus);
     }
 
@@ -252,7 +313,7 @@ public sealed class FakeRuntimeClient : IRuntimeClient
             return;
         }
 
-        _uiContext.Post(_ => handler(this, args), null);
+        UiDispatch.Post(_uiContext, () => handler(this, args));
     }
 
     public ValueTask DisposeAsync()

@@ -1,94 +1,58 @@
-using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using DBI.Controller.Core.Interfaces;
 
 namespace DBI.Controller.Runtime.Loading;
 
-public class PluginLoadContext : AssemblyLoadContext
+/// <summary>
+/// Nạp DLL đã xác minh trực tiếp từ bộ nhớ. Context riêng chỉ dùng để giải phóng phiên bản cũ,
+/// không phải sandbox. Chỉ vận hành mã C# tin cậy.
+/// </summary>
+public sealed class UserProgramLoader
 {
-    private readonly AssemblyDependencyResolver _resolver;
-
-    public PluginLoadContext(string pluginPath) : base(isCollectible: true)
-    {
-        _resolver = new AssemblyDependencyResolver(pluginPath);
-    }
-
-    protected override Assembly? Load(AssemblyName assemblyName)
-    {
-        string? assemblyPath = _resolver.ResolveAssemblyToPath(assemblyName);
-        if (assemblyPath != null)
-        {
-            return LoadFromAssemblyPath(assemblyPath);
-        }
-
-        return null;
-    }
-
-    protected override IntPtr LoadUnmanagedDll(string unmanagedDllName)
-    {
-        string? libraryPath = _resolver.ResolveUnmanagedDllToPath(unmanagedDllName);
-        if (libraryPath != null)
-        {
-            return LoadUnmanagedDllFromPath(libraryPath);
-        }
-
-        return IntPtr.Zero;
-    }
-}
-
-public class UserProgramLoader
-{
-    private PluginLoadContext? _loadContext;
-
+    private AssemblyLoadContext? _context;
     public IControllerProgramContract? CurrentProgram { get; private set; }
 
-    public IControllerProgramContract LoadProgramFromAssembly(string dllPath, IMemoryImage memoryImage)
+    public IControllerProgramContract LoadProgramFromAssembly(string dllPath, IMemoryImage memoryImage) =>
+        Load(File.ReadAllBytes(dllPath), memoryImage);
+
+    public IControllerProgramContract Load(byte[] assemblyBytes, IMemoryImage memoryImage)
     {
-        if (!File.Exists(dllPath))
-            throw new FileNotFoundException($"Khong tim thay file User DLL: {dllPath}");
-
-        _loadContext = new PluginLoadContext(dllPath);
-        Assembly assembly = _loadContext.LoadFromAssemblyPath(dllPath);
-
-        Type? programType = assembly.GetTypes()
-            .FirstOrDefault(t => typeof(IControllerProgramContract).IsAssignableFrom(t) && !t.IsAbstract);
-
-        if (programType == null)
+        var candidate = new AssemblyLoadContext(null, isCollectible: true);
+        try
         {
-            throw new InvalidOperationException(
-                $"Assembly {dllPath} khong chua class nao trien khai {nameof(IControllerProgramContract)}.");
+            using var stream = new MemoryStream(assemblyBytes, writable: false);
+            var assembly = candidate.LoadFromStream(stream);
+            var types = assembly.GetTypes().Where(t => !t.IsAbstract && !t.ContainsGenericParameters &&
+                typeof(IControllerProgramContract).IsAssignableFrom(t)).ToArray();
+            if (types.Length != 1 || types[0].GetConstructor(Type.EmptyTypes) == null)
+                throw new InvalidOperationException("DLL cần đúng một ControllerProgram có constructor public không tham số.");
+
+            // Gói cũ hoặc DLL biên dịch bên ngoài có thể chứa async void. Không tạo instance khi
+            // callback vòng đời trả về trước khi hoàn thành và có thể ghi ra ngoài chu kỳ.
+            var callbacks = types[0].GetInterfaceMap(typeof(IControllerProgramContract)).TargetMethods;
+            foreach (var method in callbacks)
+                if (method.IsDefined(typeof(AsyncStateMachineAttribute), inherit: false))
+                    throw new InvalidOperationException($"DBI003 · {method.Name} phải chạy đồng bộ. Không hỗ trợ async void.");
+
+            var program = (IControllerProgramContract)Activator.CreateInstance(types[0])!;
+            program.Initialize(memoryImage);
+            UnloadProgram();
+            _context = candidate;
+            return CurrentProgram = program;
         }
-
-        var instance = (IControllerProgramContract)Activator.CreateInstance(programType)!;
-        instance.Initialize(memoryImage);
-
-        // KHONG goi OnStart() o day. Trinh tu dung la Load -> Connect driver -> OnStart -> Start.
-        CurrentProgram = instance;
-        return instance;
+        catch
+        {
+            candidate.Unload();
+            throw;
+        }
     }
 
     public void UnloadProgram()
     {
-        if (CurrentProgram != null)
-        {
-            try
-            {
-                CurrentProgram.OnStop();
-            }
-            catch
-            {
-                // Ignored on unload
-            }
-
-            CurrentProgram = null;
-        }
-
-        if (_loadContext != null)
-        {
-            _loadContext.Unload();
-            _loadContext = null;
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-        }
+        // RuntimeHost đã gọi OnStop đúng một lần trước khi gỡ.
+        CurrentProgram = null;
+        _context?.Unload();
+        _context = null;
     }
 }

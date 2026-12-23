@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Threading.Channels;
 
 namespace DBI.Controller.Protocol;
 
@@ -18,7 +19,8 @@ public sealed class NamedPipeTransport : IIpcTransport
     private readonly string _serverName;
     private readonly string _pipeName;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<IpcResponse>> _pending = new();
-    private readonly Channel<IpcPush> _pushes = new();
+    private readonly Channel<IpcPush> _pushes = Channel.CreateBounded<IpcPush>(128);
+    private volatile string? _closed;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
     private NamedPipeClientStream? _pipe;
@@ -32,18 +34,20 @@ public sealed class NamedPipeTransport : IIpcTransport
         _serverName = serverName;
     }
 
-    public bool IsConnected => _pipe?.IsConnected == true;
+    public bool IsConnected => _closed is null && _pipe?.IsConnected == true;
 
     public event EventHandler<string>? Disconnected;
 
     public async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
         if (IsConnected) return;
+        if (_pipe is not null) throw new IOException("Phiên IPC đã đóng, cần tạo phiên mới.");
 
         var pipe = new NamedPipeClientStream(
-            _serverName, _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-
-        await pipe.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            _serverName, _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        try { await pipe.ConnectAsync(5000, cancellationToken).ConfigureAwait(false); }
+        catch { pipe.Dispose(); throw; }
 
         _pipe = pipe;
         _readLoopCts = new CancellationTokenSource();
@@ -55,25 +59,39 @@ public sealed class NamedPipeTransport : IIpcTransport
         var pipe = _pipe ?? throw new InvalidOperationException("Chưa kết nối tới Runtime.");
 
         var completion = new TaskCompletionSource<IpcResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pending[request.RequestId] = completion;
+        if (!_pending.TryAdd(request.RequestId, completion))
+            throw new InvalidOperationException("RequestId đang sử dụng.");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(request.Type is CommandType.Deploy or CommandType.Rollback
+            or CommandType.Start or CommandType.Stop or CommandType.ForceTag or CommandType.WriteTag or CommandType.ReleaseAllForces
+            ? TimeSpan.FromSeconds(75) : TimeSpan.FromSeconds(15));
+        var token = deadline.Token;
 
         try
         {
-            await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (_closed is { } reason) throw new IOException(reason);
+            await _writeLock.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                await IpcFraming.WriteMessageAsync(pipe, ProtocolJson.Serialize(request), cancellationToken)
+                await IpcFraming.WriteMessageAsync(pipe, ProtocolJson.Serialize(request), token)
                     .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Ghi dang dở gây mất ranh giới frame. Không tái sử dụng kết nối này.
+                pipe.Dispose();
+                throw;
             }
             finally
             {
                 _writeLock.Release();
             }
 
-            using var registration = cancellationToken.Register(
-                () => completion.TrySetCanceled(cancellationToken));
-
-            return await completion.Task.ConfigureAwait(false);
+            return await completion.Task.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Runtime không phản hồi lệnh {request.Type}. Hãy kiểm tra trạng thái trước khi gửi lại.");
         }
         finally
         {
@@ -84,13 +102,8 @@ public sealed class NamedPipeTransport : IIpcTransport
     public async IAsyncEnumerable<IpcPush> ReceivePushAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            IpcPush? push = await _pushes.TakeAsync(cancellationToken).ConfigureAwait(false);
-            if (push is null) yield break;
-
+        await foreach (var push in _pushes.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             yield return push;
-        }
     }
 
     private async Task ReadLoopAsync(CancellationToken ct)
@@ -116,8 +129,9 @@ public sealed class NamedPipeTransport : IIpcTransport
             reason = $"Mất kết nối tới Runtime: {ex.Message}";
         }
 
+        _closed = reason;
         FailPending(reason);
-        _pushes.Complete();
+        _pushes.Writer.TryComplete();
         Disconnected?.Invoke(this, reason);
     }
 
@@ -133,6 +147,8 @@ public sealed class NamedPipeTransport : IIpcTransport
             requestId.ValueKind == JsonValueKind.String)
         {
             var response = ProtocolJson.Deserialize<IpcResponse>(json);
+            if (response is { RequestId: "connection", Ok: false })
+                throw new IOException(response.Error);
             if (response is not null && _pending.TryRemove(response.RequestId, out var completion))
                 completion.TrySetResult(response);
 
@@ -140,7 +156,8 @@ public sealed class NamedPipeTransport : IIpcTransport
         }
 
         var push = ProtocolJson.Deserialize<IpcPush>(json);
-        if (push is not null) _pushes.Add(push);
+        if (push is not null && !_pushes.Writer.TryWrite(push))
+            throw new IOException("Quá tải luồng giám sát. Cần đồng bộ lại giá trị.");
     }
 
     private void FailPending(string reason)
@@ -156,6 +173,7 @@ public sealed class NamedPipeTransport : IIpcTransport
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
 
+        _closed = "Transport đã đóng.";
         _readLoopCts?.Cancel();
 
         if (_readLoop is not null)
@@ -165,41 +183,10 @@ public sealed class NamedPipeTransport : IIpcTransport
         }
 
         FailPending("Transport đã đóng.");
-        _pushes.Complete();
+        _pushes.Writer.TryComplete();
 
         _pipe?.Dispose();
         _readLoopCts?.Dispose();
-        _writeLock.Dispose();
-    }
 
-    /// <summary>Hàng đợi push đơn giản, chờ không tốn CPU và kết thúc sạch khi transport đóng.</summary>
-    private sealed class Channel<T> where T : class
-    {
-        private readonly ConcurrentQueue<T> _items = new();
-        private readonly SemaphoreSlim _signal = new(0);
-        private volatile bool _completed;
-
-        public void Add(T item)
-        {
-            _items.Enqueue(item);
-            _signal.Release();
-        }
-
-        public void Complete()
-        {
-            _completed = true;
-            _signal.Release();
-        }
-
-        public async Task<T?> TakeAsync(CancellationToken ct)
-        {
-            while (true)
-            {
-                if (_items.TryDequeue(out var item)) return item;
-                if (_completed) return null;
-
-                await _signal.WaitAsync(ct).ConfigureAwait(false);
-            }
-        }
     }
 }

@@ -13,19 +13,26 @@ namespace DBI.Controller.Studio.Core.ViewModels;
 /// <summary>Một dòng trong Watch Table — kèm kiểu/chiều của tag để khoá Modify cho Input.</summary>
 public sealed partial class WatchRowViewModel : ObservableObject
 {
-    public WatchRowViewModel(string name, TagDataType dataType = TagDataType.Bool, TagDirection direction = TagDirection.Memory)
+    public WatchRowViewModel(string name, TagDataType dataType = TagDataType.Bool, TagDirection direction = TagDirection.Memory, bool missing = false)
     {
         Name = name;
         DataType = dataType;
         Direction = direction;
+        IsMissing = missing;
+        if (missing)
+        {
+            ValueText = "Thiếu tag";
+            ApplyStale(true);
+        }
     }
 
+    public bool IsMissing { get; }
     public string Name { get; }
     public TagDataType DataType { get; }
     public TagDirection Direction { get; }
 
     /// <summary>Task 10.4 — tag Input do driver ghi đè mỗi chu kỳ nên không sửa được.</summary>
-    public bool CanModify => Direction is TagDirection.Output or TagDirection.Memory;
+    public bool CanModify => !IsMissing && Direction is TagDirection.Output or TagDirection.Memory;
     public string ModifyToolTip => CanModify
         ? "Ghi một lần vào tag."
         : "Tag Input không sửa được: driver ghi đè giá trị mỗi chu kỳ (20ms). Dùng Force Table nếu cần ép giá trị.";
@@ -47,10 +54,11 @@ public sealed partial class WatchRowViewModel : ObservableObject
 
     public string ForcedToolTip => "Tag này đang bị FORCE — giá trị bị ghi đè liên tục bất kể logic. Gỡ trong Force Table.";
 
-    public string ModifyText { get; set; } = "";
+    [ObservableProperty] private string _modifyText = "";
 
     public void ApplyStale(bool stale)
     {
+        stale |= IsMissing;
         if (IsStale == stale) return;
         IsStale = stale;
         ValueBrushKey = stale ? "MutedColor" : DefaultBrushKey();
@@ -83,24 +91,27 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
     private readonly DbiProject _project;
     private readonly WatchTable _table;
     private readonly IRuntimeClient _runtime;
-    private readonly ProjectService _projects;
     private readonly SynchronizationContext? _uiContext = SynchronizationContext.Current;
     private readonly ConcurrentDictionary<string, TagValueUpdate> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly Timer _flushTimer;
-    private bool _subscribed;
+    private readonly TagSubscription _subscribed;
+    private readonly Dictionary<string, WatchRowViewModel> _byName = new(StringComparer.OrdinalIgnoreCase);
+    public Func<bool>? CanWrite { get; init; }
+    public IUserPrompt? Prompt { get; init; }
     private int _disposed;
+    private bool _synchronizing;
+    private bool _matches = true;
+    private int _forceTicket;
 
     public WatchTableViewModel(DbiProject project, WatchTable table, IRuntimeClient runtime, ProjectService projects)
-        : base($"Watch:{table.Name}", table.Name)
+        : base($"Watch:{table.Name}", $"Watch · {table.Name}")
     {
-        _project = project; _table = table; _runtime = runtime; _projects = projects;
+        _project = project; _table = table; _runtime = runtime;
 
-        foreach (var name in table.TagNames)
-        {
-            var tag = project.AllTags().FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-            Rows.Add(new WatchRowViewModel(name, tag?.DataType ?? TagDataType.Bool, tag?.Direction ?? TagDirection.Memory));
-        }
-
+        _subscribed = new TagSubscription(runtime);
+        _subscribed.Failed += message => Notice?.Invoke(this, (message, IssueSeverity.Error));
+        Rows.CollectionChanged += (_, _) => RefreshSubscriptions();
+        OnProjectSaved();
         _runtime.TagValueChanged += OnTagValueChanged;
         _runtime.StateChanged += OnRuntimeStateChanged;
         // Có UI context thì rót trên UI thread; không có (test/headless) thì rót luôn trên
@@ -108,19 +119,66 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
         _flushTimer = new Timer(
             _ =>
             {
-                if (_uiContext is not null) _uiContext.Post(__ => FlushPending(), null);
-                else FlushPending();
+                if (Monitoring) UiDispatch.Post(_uiContext, FlushPending);
             },
             null, 100, 100);
     }
 
     public ObservableCollection<WatchRowViewModel> Rows { get; } = new();
-    [ObservableProperty] private bool _monitoring;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(MonitoringLabel))] private bool _monitoring;
+    public string MonitoringLabel => !Monitoring ? "Theo dõi" :
+        _matches ? "Dừng theo dõi" : "Chờ đồng bộ";
+
+    // Việc nạp hoặc đổi metadata không được làm một ô cũ ghi sang tag có ý nghĩa mới.
+    internal override void OnProjectSaved()
+    {
+        IsDirty = false;
+        var tags = new Dictionary<string, Tag>(StringComparer.OrdinalIgnoreCase);
+        foreach (var tag in _project.AllTags()) tags.TryAdd(tag.Name, tag);
+        string? selected = SelectedRow?.Name;
+        _synchronizing = true;
+        try
+        {
+            var previous = new Dictionary<string, WatchRowViewModel>(_byName, StringComparer.OrdinalIgnoreCase);
+            Rows.Clear();
+            foreach (string name in _table.TagNames.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                tags.TryGetValue(name, out var tag);
+                if (tag is not null && previous.TryGetValue(name, out var row) && !row.IsMissing &&
+                    row.Name == tag.Name && row.DataType == tag.DataType && row.Direction == tag.Direction)
+                    Rows.Add(row);
+                else Rows.Add(new WatchRowViewModel(tag?.Name ?? name, tag?.DataType ?? TagDataType.Bool,
+                    tag?.Direction ?? TagDirection.Memory, tag is null));
+            }
+        }
+        finally { _synchronizing = false; }
+        RefreshSubscriptions();
+        SelectedRow = selected != null ? _byName.GetValueOrDefault(selected) : null;
+        SelectedTagName = null;
+        OnPropertyChanged(nameof(AvailableTags));
+        if (Monitoring && _matches) _ = RefreshForcesAsync();
+    }
+
+    internal void SetProgramMatch(bool matches, bool reset = false)
+    {
+        if (_matches == matches && !reset) return;
+        _matches = matches;
+        _pending.Clear();
+        foreach (var row in Rows)
+        {
+            row.ApplyStale(true);
+            row.IsFlashing = false;
+            row.ModifyText = "";
+        }
+        RefreshSubscriptions();
+        OnPropertyChanged(nameof(MonitoringLabel));
+        if (matches && Monitoring) _ = RefreshForcesAsync();
+    }
 
     /// <summary>Danh sách tag của project còn chưa có trong bảng — nguồn cho dropdown thêm tag.</summary>
     public IReadOnlyList<string> AvailableTags =>
         _project.AllTags()
-            .Where(t => Rows.All(r => !r.Name.Equals(t.Name, StringComparison.OrdinalIgnoreCase)))
+            .Where(t => !_byName.ContainsKey(t.Name))
             .Select(t => t.Name)
             .ToList();
 
@@ -137,7 +195,12 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
 
     partial void OnMonitoringChanged(bool value)
     {
-        if (value) _ = SubscribeAsync(); else _ = UnsubscribeAsync();
+        RefreshSubscriptions();
+        if (!value)
+        {
+            _pending.Clear();
+            foreach (var row in Rows) row.ApplyStale(true);
+        }
     }
 
     [RelayCommand]
@@ -150,24 +213,22 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
         if (string.IsNullOrWhiteSpace(name)) return;
 
         var tag = _project.AllTags().FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-        if (tag is null) return;
+        if (tag is null || _byName.ContainsKey(tag.Name)) return;
 
         Rows.Add(new WatchRowViewModel(tag.Name, tag.DataType, tag.Direction));
         IsDirty = true;
         SelectedTagName = null;
         OnPropertyChanged(nameof(AvailableTags));
         RowsChanged?.Invoke(this, EventArgs.Empty);
-        if (Monitoring) _ = SubscribeAsync();
     }
 
     [RelayCommand]
     private void RemoveSelected(WatchRowViewModel? row)
     {
         if (row is null) return;
-        Rows.Remove(row); _table.TagNames.Remove(row.Name); IsDirty = true;
+        Rows.Remove(row); IsDirty = true;
         OnPropertyChanged(nameof(AvailableTags));
         RowsChanged?.Invoke(this, EventArgs.Empty);
-        if (Monitoring) _ = SubscribeAsync(); // đồng bộ lại tập subscription với tập dòng đang hiện
     }
 
     /// <summary>
@@ -188,7 +249,6 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
         IsDirty = true;
         OnPropertyChanged(nameof(AvailableTags));
         RowsChanged?.Invoke(this, EventArgs.Empty);
-        if (Monitoring) _ = SubscribeAsync();
         return null;
     }
 
@@ -196,80 +256,60 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
     [RelayCommand]
     private async Task ModifyValueAsync(WatchRowViewModel? row)
     {
-        if (row is null || !row.CanModify || string.IsNullOrWhiteSpace(row.ModifyText)) return;
+        if (row is null || !row.CanModify || string.IsNullOrWhiteSpace(row.ModifyText) ||
+            !ReferenceEquals(_byName.GetValueOrDefault(row.Name), row)) return;
 
-        object value;
         try
         {
-            value = row.DataType switch
-            {
-                TagDataType.Bool => ParseBool(row.ModifyText),
-                TagDataType.Int => int.Parse(row.ModifyText),
-                TagDataType.Real => float.Parse(row.ModifyText),
-                _ => row.ModifyText
-            };
+            if (CanWrite?.Invoke() == false)
+                throw new InvalidOperationException("Cần RUN và bản build khớp với Runtime trước khi ghi.");
+            var runId = _runtime.LastStatus?.RunId;
+            object value = TagValueParser.Parse(row.DataType, row.ModifyText);
+            if (row.Direction == TagDirection.Output && Prompt is not null &&
+                !Prompt.Confirm($"Ghi trực tiếp {row.Name} = {value} có thể kích hoạt đầu ra. Tiếp tục?", "Ghi đầu ra"))
+                return;
+            if (CanWrite?.Invoke() == false || runId != _runtime.LastStatus?.RunId ||
+                !ReferenceEquals(_byName.GetValueOrDefault(row.Name), row)) return;
+            var result = await _runtime.WriteTagAsync(row.Name, value);
+            if (!result.Ok) throw new InvalidOperationException(result.Error ?? "Ghi tag thất bại.");
+            Notice?.Invoke(this, ($"Đã ghi '{row.Name}' = {value}.", IssueSeverity.Warning));
         }
-        catch (FormatException)
-        {
-            Notice?.Invoke(this, ($"'{row.ModifyText}' không đọc được thành {row.DataType}.", IssueSeverity.Error));
-            return;
-        }
-
-        var result = await _runtime.WriteTagAsync(row.Name, value).ConfigureAwait(true);
-
-        if (!result.Ok)
-            Notice?.Invoke(this, (result.Error ?? "Ghi tag thất bại.", IssueSeverity.Error));
-        else
-            Notice?.Invoke(this, ($"Đã ghi '{row.Name}' = {row.ModifyText}.", IssueSeverity.Warning));
+        catch (Exception ex) { Notice?.Invoke(this, (ex.Message, IssueSeverity.Error)); }
     }
 
-    private static bool ParseBool(string text) => text.Trim().ToLowerInvariant() switch
+    private void RefreshSubscriptions()
     {
-        "true" or "1" => true,
-        "false" or "0" => false,
-        _ => throw new FormatException()
-    };
-
-    // ── Kênh dữ liệu (Task 10.2) ─────────────────────────────────────────────────
-
-    private async Task SubscribeAsync()
-    {
-        _subscribed = true;
-        _table.TagNames.Clear();
-        _table.TagNames.AddRange(Rows.Select(r => r.Name));
-        await _runtime.SubscribeTagsAsync(Rows.Select(r => r.Name));
+        if (_synchronizing) return;
+        _byName.Clear();
+        foreach (var row in Rows) _byName.TryAdd(row.Name, row);
+        _subscribed.Set(Monitoring && _matches
+            ? Rows.Where(r => !r.IsMissing).Select(r => r.Name) : []);
     }
 
-    private async Task UnsubscribeAsync()
+    private void OnTagValueChanged(object? sender, TagValueUpdate update)
     {
-        if (!_subscribed) return;
-        _subscribed = false;
-        await _runtime.UnsubscribeTagsAsync(Rows.Select(r => r.Name));
+        if (_matches && Monitoring && _subscribed.Contains(update.TagName)) _pending[update.TagName] = update;
     }
-
-    private void OnTagValueChanged(object? sender, TagValueUpdate update) =>
-        _pending[update.TagName] = update; // latest wins — vòng flush lo phần còn lại
 
     /// <summary>Rót buffer vào UI một lượt mỗi 100ms (Task 10.5). Public để test gọi trực tiếp, không phụ thuộc timing.</summary>
     public void FlushPending()
     {
-        if (Volatile.Read(ref _disposed) > 0) return;
+        if (Volatile.Read(ref _disposed) > 0 || !_matches || !Monitoring) return;
 
+        foreach (var row in Rows.Where(r => r.IsFlashing)) row.IsFlashing = false;
         foreach (var kvp in _pending)
         {
             if (!_pending.TryRemove(kvp.Key, out var update)) continue;
 
-            var row = Rows.FirstOrDefault(r => r.Name.Equals(update.TagName, StringComparison.OrdinalIgnoreCase));
-            if (row is null) continue;
+            if (!_byName.TryGetValue(update.TagName, out var row)) continue;
 
+            row.ApplyStale(false);
             try { row.SetValueText(FormatValue(update.ValueJson)); }
             catch { row.SetValueText(update.ValueJson); }
             row.UpdatedAt = DateTimeOffset.FromUnixTimeMilliseconds(update.TimestampMs);
             row.IsFlashing = true;
         }
 
-        foreach (var row in Rows.Where(r => r.IsFlashing))
-            row.IsFlashing = false; // nháy đúng một kỳ flush (~100–200ms, đủ mắt bắt được)
     }
 
     /// <summary>
@@ -278,10 +318,12 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
     /// </summary>
     public async Task RefreshForcesAsync()
     {
+        int ticket = Interlocked.Increment(ref _forceTicket);
         IReadOnlyList<ForceInfo> forces;
         try { forces = await _runtime.GetForcesAsync().ConfigureAwait(true); }
         catch { return; } // mất kết nối — giữ nguyên dấu cũ, lần refresh sau sửa
 
+        if (ticket != _forceTicket || Volatile.Read(ref _disposed) != 0) return;
         var forcedNames = forces.Select(f => f.TagName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var row in Rows)
             row.IsForced = forcedNames.Contains(row.Name);
@@ -292,11 +334,16 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
     {
         bool online = state == RuntimeClientState.Connected;
 
-        foreach (var row in Rows) row.ApplyStale(!online && state != RuntimeClientState.Connecting);
+        if (!online)
+        {
+            _pending.Clear();
+            Interlocked.Increment(ref _forceTicket);
+        }
+        foreach (var row in Rows) row.ApplyStale(true);
 
         if (online && Monitoring)
         {
-            _ = SubscribeAsync();
+            RefreshSubscriptions();
             _ = RefreshForcesAsync(); // trạng thái force có thể đã đổi trong lúc mất nối
         }
     }
@@ -308,17 +355,17 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
         {
             JsonValueKind.True => "TRUE",
             JsonValueKind.False => "FALSE",
-            JsonValueKind.Number when doc.RootElement.TryGetDouble(out var n) => n.ToString("0.##"),
+            JsonValueKind.Number => doc.RootElement.GetRawText(),
             JsonValueKind.String => doc.RootElement.GetString() ?? "",
             _ => json
         };
     }
 
-    public override async Task SaveAsync()
+    public override Task SaveAsync()
     {
-        _table.TagNames.Clear(); _table.TagNames.AddRange(Rows.Select(r => r.Name));
-        _projects.Save(); IsDirty = false;
-        await UnsubscribeAsync();
+        _table.TagNames = Rows.Select(r => r.Name).ToList();
+        _project.IsDirty = true;
+        return Task.CompletedTask;
     }
 
     public void Dispose()
@@ -327,7 +374,7 @@ public partial class WatchTableViewModel : DocumentViewModelBase, IDisposable
         _flushTimer.Dispose();
         _runtime.TagValueChanged -= OnTagValueChanged;
         _runtime.StateChanged -= OnRuntimeStateChanged;
-        _ = UnsubscribeAsync();
+        _subscribed.Dispose();
         GC.SuppressFinalize(this);
     }
 }

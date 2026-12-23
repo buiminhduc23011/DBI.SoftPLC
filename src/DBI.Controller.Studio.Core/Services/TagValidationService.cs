@@ -9,20 +9,10 @@ public record TagFieldErrors(
 
 public static class TagValidationService
 {
-    private static readonly HashSet<string> ReservedKeywords = new(StringComparer.Ordinal)
-    {
-        "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked",
-        "class", "const", "continue", "decimal", "default", "delegate", "do", "double", "else",
-        "enum", "event", "explicit", "extern", "false", "finally", "fixed", "float", "for",
-        "foreach", "goto", "if", "implicit", "in", "int", "interface", "internal", "is", "lock",
-        "long", "namespace", "new", "null", "object", "operator", "out", "override", "params",
-        "private", "protected", "public", "readonly", "ref", "return", "sbyte", "sealed", "short",
-        "sizeof", "stackalloc", "static", "string", "struct", "switch", "this", "throw", "true",
-        "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort", "using", "virtual",
-        "void", "volatile", "while"
-    };
+    public static TagFieldErrors ValidateFieldErrors(DbiProject project, Tag tag) =>
+        ValidateFieldErrors(project, tag, null);
 
-    public static TagFieldErrors ValidateFieldErrors(DbiProject project, Tag tag)
+    private static TagFieldErrors ValidateFieldErrors(DbiProject project, Tag tag, HashSet<string>? duplicates)
     {
         var nameErrors = new List<string>();
         var deviceErrors = new List<string>();
@@ -33,13 +23,16 @@ public static class TagValidationService
         else if (!ProjectValidator.IsValidTagName(tag.Name))
             nameErrors.Add($"Tên tag '{tag.Name}' chứa ký tự không hợp lệ.");
 
-        if (project.AllTags().Count(t => t.Name.Equals(tag.Name, StringComparison.OrdinalIgnoreCase)) > 1)
+        if (duplicates?.Contains(tag.Name) ??
+            project.AllTags().Count(t => t.Name.Equals(tag.Name, StringComparison.OrdinalIgnoreCase)) > 1)
             nameErrors.Add($"Đã có tag tên '{tag.Name}'.");
 
+        if (tag.Retain && (tag.Direction != TagDirection.Memory || !string.IsNullOrEmpty(tag.Device) || !string.IsNullOrEmpty(tag.Address)))
+            nameErrors.Add("RETAIN chỉ dùng với Memory không gán địa chỉ thiết bị.");
         if (tag.Direction != TagDirection.Memory)
         {
-            bool deviceExists = project.Devices.Any(d => d.Name.Equals(tag.Device, StringComparison.OrdinalIgnoreCase));
-            if (!deviceExists)
+            var device = project.Devices.FirstOrDefault(d => d.Name.Equals(tag.Device, StringComparison.OrdinalIgnoreCase));
+            if (device == null)
             {
                 deviceErrors.Add(string.IsNullOrWhiteSpace(tag.Device)
                     ? "Tag Input/Output phải trỏ tới một thiết bị."
@@ -48,13 +41,20 @@ public static class TagValidationService
 
             if (string.IsNullOrWhiteSpace(tag.Address))
                 addressErrors.Add("Tag Input/Output phải có địa chỉ phần cứng.");
+            else if (device != null && !Controller.Core.Models.DeviceRules.TryAddress(device.DriverType,
+                new(tag.Name, (Controller.Core.Models.TagDataType)tag.DataType, (Controller.Core.Models.TagDirection)tag.Direction,
+                    tag.Device, tag.Address), out _, out string error))
+                addressErrors.Add(error);
         }
 
         return new TagFieldErrors(nameErrors, deviceErrors, addressErrors);
     }
 
-    public static IReadOnlyList<ValidationIssue> ValidateProject(DbiProject project)
+    public static IReadOnlyList<ValidationIssue> ValidateProject(DbiProject project,
+        Action<Tag, TagFieldErrors>? report = null)
     {
+        var duplicateNames = project.AllTags().GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var issues = new List<ValidationIssue>(ProjectValidator.Validate(project));
         var routeCollisions = project.AllTags()
             .Where(t => t.Direction != TagDirection.Memory &&
@@ -74,11 +74,9 @@ public static class TagValidationService
 
         foreach (var tag in project.AllTags())
         {
-            foreach (string message in ValidateFieldErrors(project, tag).NameErrors)
-                issues.Add(new ValidationIssue(IssueSeverity.Error, message, tag.Name));
-            foreach (string message in ValidateFieldErrors(project, tag).DeviceErrors)
-                issues.Add(new ValidationIssue(IssueSeverity.Error, message, tag.Name));
-            foreach (string message in ValidateFieldErrors(project, tag).AddressErrors)
+            var fields = ValidateFieldErrors(project, tag, duplicateNames);
+            report?.Invoke(tag, fields);
+            foreach (string message in fields.NameErrors.Concat(fields.DeviceErrors).Concat(fields.AddressErrors))
                 issues.Add(new ValidationIssue(IssueSeverity.Error, message, tag.Name));
         }
 
@@ -86,7 +84,4 @@ public static class TagValidationService
             .DistinctBy(i => (i.Severity, i.Message, i.Target))
             .ToList();
     }
-
-    private static bool IsReservedKeyword(string text)
-        => ReservedKeywords.Contains(text);
 }

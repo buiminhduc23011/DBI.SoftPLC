@@ -1,4 +1,6 @@
+using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using DBI.Controller.Studio.Core.Services;
 using DBI.Controller.Studio.Core.Services.CodeAnalysis;
 using DBI.Controller.Studio.Core.Services.Runtime;
@@ -8,50 +10,89 @@ using RoslynPad.Roslyn;
 
 namespace DBI.Controller.Studio;
 
-/// <summary>
-/// Điểm ráp nối phụ thuộc của Studio.
-/// </summary>
+/// <summary>Khởi tạo WPF, công cụ biên dịch và client IPC. Runtime có vòng đời riêng.</summary>
 public partial class App : Application
 {
-    /// <summary>
-    /// Bật để chạy Studio hoàn toàn không cần Runtime — dùng khi thiết kế UI.
-    /// Chạy: <c>DBI.Controller.Studio.exe --fake-runtime</c>
-    /// </summary>
-    private const string FakeRuntimeSwitch = "--fake-runtime";
+    private bool _selfTest;
+    private bool _closingOnError;
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        base.OnStartup(e);
-
+        _selfTest = e.Args.FirstOrDefault() == "--self-test";
         DispatcherUnhandledException += (_, args) =>
         {
-            MessageBox.Show(args.Exception.ToString(), "Studio Startup Error", MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
+            Fail(args.Exception);
         };
+        base.OnStartup(e);
+        ShutdownMode = _selfTest ? ShutdownMode.OnExplicitShutdown : ShutdownMode.OnMainWindowClose;
+        var workspace = new StudioRoslynWorkspace(new RoslynHost());
+        if (_selfTest)
+        {
+            _ = RunSelfTestAsync(workspace, e.Args.ElementAtOrDefault(1));
+            return;
+        }
 
-        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        var shell = CreateShell(workspace, new ProjectService());
+        MainWindow = new MainWindow(shell);
+        MainWindow.Show();
+        string? path = e.Args.FirstOrDefault(arg => arg.EndsWith(".dbiproj", StringComparison.OrdinalIgnoreCase));
+        if (path != null) shell.OpenRecentCommand.Execute(path);
+    }
 
-        // Client tạo TRÊN UI thread: nó bắt SynchronizationContext ngay lúc khởi tạo, nhờ đó mọi
-        // event tự về đúng thread và ViewModel không phải tự Dispatcher.BeginInvoke.
-        IRuntimeClient runtime = e.Args.Contains(FakeRuntimeSwitch, StringComparer.OrdinalIgnoreCase)
-            ? new FakeRuntimeClient()
-            : new NamedPipeRuntimeClient();
+    private static ShellViewModel CreateShell(StudioRoslynWorkspace workspace, ProjectService projects) =>
+        new(projects, new NamedPipeRuntimeClient(), new UserPrompt(), new IoCodeGenerator(),
+            new RoslynCompilerService(), new RuntimeProcessLauncher(), new ThemeService(), roslynWorkspace: workspace);
 
-        // RoslynHost must be created after WPF has installed its SynchronizationContext.
-        var roslynWorkspace = new StudioRoslynWorkspace(new RoslynHost());
+    // Kiểm tra bản phát hành thực tế ở chế độ ngoại tuyến, dùng bản sao tạm của dự án mẫu.
+    private async Task RunSelfTestAsync(StudioRoslynWorkspace workspace, string? expectedRevision)
+    {
+        try
+        {
+            var temp = Directory.CreateTempSubdirectory("DBI.SoftPLC.StudioCheck.");
+            try
+            {
+                var projects = new ProjectService(new RecentProjectsService(temp.FullName));
+                var shell = CreateShell(workspace, projects);
+                MainWindow = new MainWindow(shell)
+                {
+                    ShowActivated = false, ShowInTaskbar = false, Opacity = 0,
+                    WindowStartupLocation = WindowStartupLocation.Manual, Left = -16000, Top = -12000
+                };
+                MainWindow.Show();
+                await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                string path = DemoProject.CopyToDocuments(documents: temp.FullName);
+                await shell.OpenRecentCommand.ExecuteAsync(path);
+                if (shell.Project is not { Name: "DemoProject", Devices: [{ DriverType: "DBI.Controller.Driver.Simulation" }] })
+                    throw new InvalidDataException("Thiếu dự án mẫu Simulation.");
+                shell.OpenMainBlockCommand.Execute(null);
+                await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                await shell.CompileCommand.ExecuteAsync(null);
+                if (shell.BuiltRevision == null || expectedRevision != null &&
+                    !string.Equals(shell.BuiltRevision, expectedRevision, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Kết quả build Studio {shell.BuiltRevision} khác với {expectedRevision}.");
+                if (shell.Runtime.State != RuntimeClientState.Disconnected)
+                    throw new InvalidOperationException("Kiểm tra Studio phải chạy ngoại tuyến.");
+                await shell.CloseStudioAsync();
+            }
+            finally { temp.Delete(recursive: true); }
+            Shutdown(0);
+        }
+        catch (Exception ex) { Fail(ex); }
+    }
 
-        var shell = new ShellViewModel(
-            new ProjectService(),
-            runtime,
-            new UserPrompt(),
-            new IoCodeGenerator(),
-            new RoslynCompilerService(),
-            new RuntimeProcessLauncher(),
-            new ThemeService(),
-            roslynWorkspace: roslynWorkspace);
-
-        var window = new MainWindow(shell);
-        MainWindow = window;
-        window.Show();
+    private void Fail(Exception error)
+    {
+        if (_closingOnError) return;
+        _closingOnError = true;
+        string? path = StudioFailureLog.Record(error);
+        if (!_selfTest)
+        {
+            string report = path is null ? "" : $"\n\nBáo cáo lỗi\n{path}";
+            MessageBox.Show($"Studio gặp lỗi và sẽ đóng. Runtime có thể vẫn đang chạy và Force vẫn còn hiệu lực. " +
+                $"Kiểm tra trạng thái tại máy trước khi mở lại Studio.\n\n{error.Message}{report}",
+                "DBI.SoftPLC", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        Shutdown(1);
     }
 }

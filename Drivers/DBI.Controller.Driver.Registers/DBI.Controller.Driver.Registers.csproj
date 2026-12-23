@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DBI.Controller.Core\DBI.Controller.Core.csproj" />
+    <Reference Include="DBI.Drivers.Core" HintPath="$(DbiDriverLibs)\DBI.Drivers.Core.dll" Private="true" />
+    <Reference Include="DBI.Drivers.McProtocol" HintPath="$(DbiDriverLibs)\DBI.Drivers.McProtocol.dll" Private="true" />
+    <Reference Include="DBI.Drivers.Mitsubishi" HintPath="$(DbiDriverLibs)\DBI.Drivers.Mitsubishi.dll" Private="true" />
+    <Reference Include="DBI.Drivers.Keyence" HintPath="$(DbiDriverLibs)\DBI.Drivers.Keyence.dll" Private="true" />
+  </ItemGroup>
+</Project>

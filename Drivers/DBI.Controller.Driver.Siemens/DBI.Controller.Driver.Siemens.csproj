@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DBI.Controller.Core\DBI.Controller.Core.csproj" />
+    <Reference Include="DBI.Drivers.Siemens" HintPath="$(DbiDriverLibs)\DBI.Drivers.Siemens.dll" Private="true" />
+    <PackageReference Include="Sharp7" Version="1.1.84" />
+  </ItemGroup>
+</Project>

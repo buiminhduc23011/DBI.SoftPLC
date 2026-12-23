@@ -33,19 +33,21 @@ public class DockLayoutService : ILayoutPersistence
         string? directory = Path.GetDirectoryName(layoutFilePath);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
-        File.WriteAllText(layoutFilePath, Serialize());
+        Protocol.AtomicFile.WriteText(layoutFilePath, Serialize());
     }
 
     public bool Restore(string layoutFilePath)
     {
-        if (!File.Exists(layoutFilePath)) return false;
+        var file = new FileInfo(layoutFilePath);
+        if (!file.Exists || file.Length > 2 * 1024 * 1024 || file.LinkTarget != null ||
+            file.Directory?.LinkTarget != null) return false;
 
         try
         {
             Deserialize(File.ReadAllText(layoutFilePath));
             return true;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException)
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException or System.Xml.XmlException or UnauthorizedAccessException)
         {
             // layout.xml của phiên bản cũ hoặc hỏng không được chặn mở project — về mặc định là xong.
             ResetToDefault();

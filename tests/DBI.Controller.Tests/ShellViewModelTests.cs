@@ -20,6 +20,22 @@ internal sealed class ScriptedPrompt : IUserPrompt
     public int ForceSafetyCount { get; private set; }
 
     public string? AskProjectToOpen() => ProjectToOpen;
+    public string? CsvPath { get; set; }
+    public string? AskCsvPath(string suggestedName) => CsvPath;
+    public string? AskTagCsvToOpen() => CsvPath;
+    public Action<TagImportPreview>? DuringPreview { get; set; }
+    public Action<DeploymentReviewViewModel>? DuringReview { get; set; }
+    public bool ReviewDeployment(DeploymentReviewViewModel review)
+    {
+        DuringReview?.Invoke(review);
+        return !review.Comparison.ReadOnly && ConfirmAnswer;
+    }
+
+    public bool ConfirmTagImport(TagImportPreview preview)
+    {
+        DuringPreview?.Invoke(preview);
+        return ConfirmAnswer;
+    }
     public NewProjectRequest? AskNewProjectLocation() => NewProject;
     public string? AskSaveProjectAs(string suggestedName) => null;
     public NewBlockRequest? AskNewBlock(bool canCreateMain) => NewBlock;
@@ -113,6 +129,234 @@ public class ShellViewModelTests
     // ── Vòng đời project ─────────────────────────────────────────────────────────
 
     [Fact]
+    public async Task CompareDoesNotDeployAndChangedStateCancelsPendingApproval()
+    {
+        using var temp = new TempWorkspace();
+        var (shell, prompt, runtime, _) = NewShell(temp);
+        prompt.NewProject = new NewProjectRequest(temp.Root, "ReviewMachine");
+        await shell.NewProjectCommand.ExecuteAsync(null);
+        await shell.ConnectCommand.ExecuteAsync(null);
+        Assert.True(shell.CanCompare);
+        DeploymentComparison? review = null;
+        prompt.DuringReview = model => review = model.Comparison;
+        await shell.CompareDeploymentCommand.ExecuteAsync(null);
+        Assert.Empty(prompt.Errors);
+        Assert.True(review!.ReadOnly);
+        Assert.Equal(RuntimeState.NoProgram, runtime.LastStatus!.State);
+        prompt.ConfirmAnswer = false;
+        await shell.DeployCommand.ExecuteAsync(null);
+        Assert.False(review.ReadOnly);
+        Assert.Equal(RuntimeState.NoProgram, runtime.LastStatus!.State);
+        prompt.ConfirmAnswer = true;
+        await shell.DeployCommand.ExecuteAsync(null);
+        Assert.Equal(RuntimeState.Stopped, runtime.LastStatus!.State);
+        string? revision = runtime.LastStatus.Revision;
+        prompt.DuringReview = model =>
+        {
+            Assert.True(model.CanApply);
+            Assert.True(model.Comparison.IsSame);
+            runtime.SimulateFault("External change");
+            Assert.False(model.CanApply);
+            Assert.False(model.IsCurrent);
+        };
+        await shell.DeployAndRunCommand.ExecuteAsync(null);
+        Assert.Equal(RuntimeState.Faulted, runtime.LastStatus!.State);
+        Assert.Equal(revision, runtime.LastStatus.Revision);
+        Assert.Single(prompt.Errors);
+        Assert.Contains("thay đổi", prompt.Errors[0]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LockedProjectKeepsDirtyTabsUntilRetryOrExplicitDiscard(bool retry)
+    {
+        using var temp = new TempWorkspace();
+        var (shell, prompt, _, _) = NewShell(temp);
+        prompt.NewProject = new NewProjectRequest(temp.Root, "Packaging");
+        await shell.NewProjectCommand.ExecuteAsync(null);
+        var project = shell.Project!;
+        var table = project.TagTables[0];
+        table.Tags.Clear();
+        table.Tags.Add(new Tag { Name = "Batch", Direction = TagDirection.Memory, DataType = TagDataType.Int });
+        table.Tags.Add(new Tag { Name = "Count", Direction = TagDirection.Memory, DataType = TagDataType.Int });
+        project.WatchTables.Add(new WatchTable { Name = "Checks", TagNames = ["Batch"] });
+        await shell.SaveAllCommand.ExecuteAsync(null);
+        Assert.Empty(prompt.Errors);
+        var before = File.ReadAllText(project.ProjectFilePath);
+        var drivers = project.Devices.Count;
+        int originalScan = project.Runtime.ScanIntervalMs;
+        shell.OpenDiagnosticsCommand.Execute(null);
+        var dashboard = Assert.Single(shell.Editors.Documents.OfType<ControllerDashboardViewModel>());
+        shell.OpenDevicesCommand.Execute(null);
+        var devices = Assert.Single(shell.Editors.Documents.OfType<DeviceConfigurationViewModel>());
+        shell.OpenWatchCommand.Execute(null);
+        var watch = Assert.Single(shell.Editors.Documents.OfType<WatchTableViewModel>());
+        var tags = shell.Editors.OpenTagTable(project, table, new IoCodeGenerator());
+        dashboard.ScanMs = "35";
+        devices.AddSimulationCommand.Execute(null);
+        watch.SelectedTagName = "Count";
+        watch.AddSelectedTagCommand.Execute(null);
+        tags.Rows[0].Name = "NextBatch";
+        DocumentViewModelBase[] edited = [dashboard, devices, watch, tags];
+        Assert.All(edited, doc => Assert.True(doc.IsDirty));
+        using (File.Open(project.ProjectFilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            await shell.SaveAllCommand.ExecuteAsync(null);
+        Assert.Single(prompt.Errors);
+        Assert.All(edited, doc => Assert.True(doc.IsDirty && doc.Title.EndsWith('*')));
+        Assert.Equal(before, File.ReadAllText(project.ProjectFilePath));
+        Assert.Equal(["Batch"], project.WatchTables.Single().TagNames);
+        Assert.Equal(originalScan, project.Runtime.ScanIntervalMs);
+        Assert.Equal("35", dashboard.ScanMs);
+        prompt.Errors.Clear();
+        if (retry)
+        {
+            await shell.SaveAllCommand.ExecuteAsync(null);
+            Assert.Empty(prompt.Errors);
+            Assert.All(edited, doc => Assert.False(doc.IsDirty));
+            var copy = temp.NewService().Open(project.ProjectFilePath).Project!;
+            Assert.Equal(35, copy.Runtime.ScanIntervalMs);
+            Assert.Equal(drivers + 1, copy.Devices.Count);
+            Assert.Equal(["NextBatch", "Count"], copy.WatchTables.Single().TagNames);
+        }
+        else
+        {
+            prompt.ConfirmAnswer = false;
+            Assert.False(shell.Editors.Close(tags));
+            prompt.ConfirmAnswer = true;
+            foreach (var doc in edited) Assert.True(shell.Editors.Close(doc));
+            Assert.Equal(originalScan, project.Runtime.ScanIntervalMs);
+            Assert.Equal(drivers, project.Devices.Count);
+            Assert.Equal(["Batch"], project.WatchTables.Single().TagNames);
+            Assert.Equal("Batch", table.Tags[0].Name);
+            Assert.DoesNotContain("NextBatch", File.ReadAllText(new IoCodeGenerator().GetGeneratedFilePath(project)));
+            Assert.Equal(before, File.ReadAllText(project.ProjectFilePath));
+        }
+        Assert.False(shell.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public async Task CompileAndLiveDiagnosticsOpenTheDeclaredBlockWithoutOverwritingEdits()
+    {
+        using var temp = new TempWorkspace();
+        var (shell, prompt, _, compiler) = NewShell(temp);
+        prompt.NewProject = new NewProjectRequest(temp.Root, "Navigation");
+        await shell.NewProjectCommand.ExecuteAsync(null);
+        var path = temp.At("Blocks", "Main.cs");
+        var error = new CompileDiagnostic("CS1001", CompileDiagnosticSeverity.Error, "Expected", "Blocks/Main.cs", 2, 4);
+        compiler.Result = new(false, null, null, [error]);
+        await shell.CompileCommand.ExecuteAsync(null);
+        Assert.Null(shell.BuiltRevision);
+        var entry = Assert.Single(shell.Inspector.Information, line => line.HasLocation);
+        shell.Inspector.NavigateCommand.Execute(entry);
+        var editor = Assert.IsType<CodeEditorViewModel>(shell.Editors.ActiveDocument);
+        Assert.Equal((2, 4), (editor.CaretLine, editor.CaretColumn));
+        Assert.True(editor.FocusAtCaret);
+        Assert.True(editor.TryTakePendingCaretOffset(out int offset));
+        Assert.Equal(TextPositionMath.PositionToOffset(editor.Text, 2, 4), offset);
+        Assert.False(editor.FocusAtCaret);
+        Assert.False(editor.IsDirty);
+        editor.Text = "abc\r\nNạp\r\nline";
+        shell.Inspector.SetCodeDiagnostics([error with { FilePath = path, Line = 2, Column = 200 }]);
+        var live = Assert.Single(shell.Inspector.Diagnostics, row => row.FromEditor);
+        shell.Inspector.NavigateCommand.Execute(live);
+        Assert.Same(editor, shell.Editors.ActiveDocument);
+        Assert.True(editor.IsDirty);
+        Assert.True(editor.TryTakePendingCaretOffset(out int fresh));
+        Assert.Equal(8, fresh);
+        Assert.Equal("abc\r\nNạp\r\nline", editor.Text);
+        shell.Inspector.SetCodeDiagnostics([error with { FilePath = "Blocks/../Outside.cs" },
+            error with { FilePath = "Generated/IO.g.cs" }]);
+        foreach (var item in shell.Inspector.Diagnostics) shell.Inspector.NavigateCommand.Execute(item);
+        Assert.False(editor.TryTakePendingCaretOffset(out _));
+        Assert.Single(shell.Editors.Documents);
+        await shell.CloseProjectCommand.ExecuteAsync(null);
+        Assert.DoesNotContain(shell.Inspector.Information, item => item.HasLocation);
+        Assert.DoesNotContain(shell.Inspector.Diagnostics, item => item.HasLocation);
+        Assert.Empty(prompt.Errors);
+    }
+
+    [Fact]
+    public async Task SimulationPage_ReachesAllSignalsIncludingMemoryAndFiltersAcrossPages()
+    {
+        using var temp = new TempWorkspace();
+        var (shell, prompt, _, _) = NewShell(temp);
+        prompt.NewProject = new NewProjectRequest(temp.Root, "Production");
+        await shell.NewProjectCommand.ExecuteAsync(null);
+        var project = shell.Project!;
+        project.Devices.Clear();
+        project.Devices.Add(new() { DriverType = "Simulation", Name = "SIM" });
+        project.TagTables[0].Tags.Clear();
+        var tags = project.TagTables[0].Tags;
+        for (int i = 0; i < 302; i++)
+            tags.Add(new Tag { Name = $"Input{i}", Direction = TagDirection.Input, Device = "SIM",
+                Comment = i == 301 ? "Part present" : "", DataType = TagDataType.Bool });
+        tags.Add(new Tag { Name = "Counter", Direction = TagDirection.Memory, DataType = TagDataType.Int });
+        tags.Add(new Tag { Name = "Hardware", Direction = TagDirection.Input, Device = "PLC" });
+        shell.OpenDiagnosticsCommand.Execute(null);
+        var view = Assert.Single(shell.Editors.Documents.OfType<ControllerDashboardViewModel>());
+        view.RefreshProject();
+        view.SelectedTab = 2;
+        Assert.Equal(100, view.SignalsView.Count);
+        Assert.False(view.PreviousPageCommand.CanExecute(null));
+        for (int i = 0; i < 3; i++) view.NextPageCommand.Execute(null);
+        Assert.False(view.NextPageCommand.CanExecute(null));
+        Assert.Equal(["Input300", "Input301", "Counter"], view.SignalsView.Select(s => s.Tag.Name));
+        Assert.False(view.SignalsView[1].Ready);
+        Assert.False(view.SignalsView[2].Editable);
+        view.SignalFilter = " present ";
+        Assert.Equal("Input301", Assert.Single(view.SignalsView).Tag.Name);
+        Assert.False(view.PreviousPageCommand.CanExecute(null));
+        view.SignalFilter = "count";
+        Assert.Equal("Counter", Assert.Single(view.SignalsView).Tag.Name);
+        view.SignalFilter = "SIM";
+        Assert.Equal(100, view.SignalsView.Count);
+        view.SignalFilter = "hardware";
+        Assert.Empty(view.SignalsView);
+    }
+
+    [Fact]
+    public async Task SaveUpdatesOpenAndClosedWatchTablesAndInvalidatesStaleForceInput()
+    {
+        using var temp = new TempWorkspace();
+        var (shell, prompt, runtime, _) = NewShell(temp);
+        prompt.NewProject = new NewProjectRequest(temp.Root, "Test");
+        await shell.NewProjectCommand.ExecuteAsync(null);
+        var project = shell.Project!;
+        var table = project.TagTables[0];
+        table.Tags.Add(new Tag { Name = "A", Direction = TagDirection.Memory, DataType = TagDataType.Int });
+        table.Tags.Add(new Tag { Name = "B", Direction = TagDirection.Memory, DataType = TagDataType.Bool });
+        project.WatchTables.Add(new WatchTable { Name = "One", TagNames = ["A", "B"] });
+        project.WatchTables.Add(new WatchTable { Name = "Two", TagNames = ["B", "A"] });
+        await shell.SaveAllCommand.ExecuteAsync(null);
+        var tags = shell.Editors.OpenTagTable(project, table, new IoCodeGenerator());
+        shell.OpenWatchCommand.Execute(null);
+        var watch = Assert.Single(shell.Editors.Documents.OfType<WatchTableViewModel>());
+        var forces = shell.Editors.OpenForceTable(runtime, project);
+        forces.SelectedTagName = "A";
+        forces.NewValueText = "25";
+        watch.Rows[0].ModifyText = "65";
+        tags.Rows[0].Name = "B";
+        tags.Rows[0].DataType = TagDataType.Real;
+        tags.Rows[1].Name = "A";
+        await shell.SaveAllCommand.ExecuteAsync(null);
+        Assert.Equal(["B", "A"], watch.Rows.Select(r => r.Name).ToList());
+        Assert.Equal(TagDataType.Real, watch.Rows[0].DataType);
+        Assert.Equal("", watch.Rows[0].ModifyText);
+        Assert.Equal("", forces.NewValueText);
+        Assert.Null(forces.SelectedTagName);
+        var disk = new ProjectService(new RecentProjectsService(temp.SettingsDirectory)).Open(project.ProjectFilePath);
+        Assert.Equal(["A", "B"], disk.Project!.WatchTables[1].TagNames);
+        tags.SelectedRow = tags.Rows[0];
+        tags.DeleteRowCommand.Execute(null);
+        await shell.SaveAllCommand.ExecuteAsync(null);
+        Assert.True(watch.Rows[0].IsMissing);
+        Assert.False(watch.Rows[0].CanModify);
+        Assert.Equal("Thiếu tag", watch.Rows[0].ValueText);
+        await shell.CloseStudioAsync();
+    }
+
+    [Fact]
     public void TaoProjectMoi_DungCayVaCapNhatThanhTrangThai()
     {
         using var temp = new TempWorkspace();
@@ -127,7 +371,7 @@ public class ShellViewModelTests
         var root = Assert.Single(shell.ProjectTree.Roots);
         Assert.Equal("MyMachine", root.Title);
         Assert.Equal(7, root.Children.Count);   // Device Config / Diagnostics / Blocks / Tags / Generated / Watch / Devices
-        Assert.Contains(root.Children, c => c.Title == "Program Blocks" && c.Children.Count == 1);
+        Assert.Contains(root.Children, c => c.Key == "ProgramBlocks" && c.Children.Count == 1);
     }
 
     [Fact]
@@ -177,7 +421,7 @@ public class ShellViewModelTests
         shell.AddBlockCommand.Execute(null);
 
         var blockNode = shell.ProjectTree.Roots[0].Children
-            .Single(c => c.Title == "Program Blocks").Children.Single(c => c.Title == "Conveyor");
+            .Single(c => c.Key == "ProgramBlocks").Children.Single(c => c.Title == "Conveyor");
 
         prompt.TextAnswer = "Line1";
         shell.RenameBlockCommand.Execute(blockNode);
@@ -203,7 +447,7 @@ public class ShellViewModelTests
         shell.AddBlockCommand.Execute(null);
 
         var blockNode = shell.ProjectTree.Roots[0].Children
-            .Single(c => c.Title == "Program Blocks").Children.Single(c => c.Title == "Conveyor");
+            .Single(c => c.Key == "ProgramBlocks").Children.Single(c => c.Title == "Conveyor");
 
         shell.DeleteBlockCommand.Execute(blockNode);
 
@@ -223,7 +467,7 @@ public class ShellViewModelTests
         shell.AddBlockCommand.Execute(null);
 
         var blockNode = shell.ProjectTree.Roots[0].Children
-            .Single(c => c.Title == "Program Blocks").Children.Single(c => c.Title == "Conveyor");
+            .Single(c => c.Key == "ProgramBlocks").Children.Single(c => c.Title == "Conveyor");
 
         shell.SetMainBlockCommand.Execute(blockNode);
 
@@ -374,13 +618,46 @@ public class ShellViewModelTests
         shell.NewProjectCommand.Execute(null);
 
         var blockNode = shell.ProjectTree.Roots[0].Children
-            .Single(c => c.Title == "Program Blocks").Children[0];
+            .Single(c => c.Key == "ProgramBlocks").Children[0];
 
         shell.ProjectTree.SelectedNode = blockNode;
 
         Assert.Equal("Main", shell.Inspector.SelectedNodeTitle);
-        Assert.Contains(shell.Inspector.Properties, p => p.Name == "File" && p.Value == "Blocks/Main.cs");
-        Assert.Contains(shell.Inspector.Properties, p => p.Name == "Block type" && p.Value == "Main");
+        Assert.Contains(shell.Inspector.Properties, p => p.Name == "Tệp" && p.Value == "Blocks/Main.cs");
+        Assert.Contains(shell.Inspector.Properties, p => p.Name == "Loại khối" && p.Value == "Main");
+    }
+
+    [Fact]
+    public async Task EditableMetadataIsPersistedAndTreeStateIsIndependentOfDisplayLabels()
+    {
+        using var temp = new TempWorkspace();
+        var (shell, prompt, _, _) = NewShell(temp);
+        prompt.NewProject = new NewProjectRequest(temp.Root, "Line");
+        await shell.NewProjectCommand.ExecuteAsync(null);
+        var project = shell.Project!;
+        var root = shell.ProjectTree.Roots.Single();
+        shell.ProjectTree.SelectedNode = root;
+        shell.Inspector.Properties.Single(row => row.IsEditable).Value = "Băng tải trạm A";
+        Assert.True(shell.HasUnsavedChanges);
+        var folder = root.Children.Single(row => row.Key == "ProgramBlocks");
+        folder.IsExpanded = false;
+        folder.Title = "Localized";
+        var block = folder.Children.Single();
+        shell.ProjectTree.SelectedNode = block;
+        shell.Inspector.Properties.Single(row => row.IsEditable).Value = "Khởi tạo khi bắt đầu";
+        var readOnly = shell.Inspector.Properties.Single(row => row.Value == "Blocks/Main.cs");
+        readOnly.Value = "Blocks/Missing.cs";
+        Assert.Equal("Blocks/Main.cs", readOnly.Value);
+        await shell.SaveAllCommand.ExecuteAsync(null);
+        Assert.False(shell.HasUnsavedChanges);
+        Assert.False(shell.ProjectTree.Roots.Single().Children.Single(row => row.Key == folder.Key).IsExpanded);
+        Assert.Same(project.Blocks.Single(), shell.ProjectTree.SelectedNode?.Payload);
+        var reopened = temp.NewService().Open(project.ProjectFilePath).Project!;
+        Assert.Equal("Băng tải trạm A", reopened.Description);
+        Assert.Equal("Khởi tạo khi bắt đầu", reopened.Blocks.Single().Comment);
+        await shell.CloseProjectCommand.ExecuteAsync(null);
+        Assert.Empty(shell.Inspector.Properties);
+        Assert.Null(shell.ProjectTree.SelectedNode);
     }
 
     [Fact]
@@ -426,7 +703,7 @@ public class ShellViewModelTests
 
         Assert.True(theme.IsDark);
         Assert.True(shell.IsDarkMode);
-        Assert.Contains("Light", shell.ThemeToggleText);
+        Assert.Equal("Giao diện sáng", shell.ThemeToggleText);
     }
 
     [Fact]
@@ -439,7 +716,7 @@ public class ShellViewModelTests
         shell.ResetLayoutCommand.Execute(null);
 
         Assert.Equal(1, layout.ResetCount);
-        Assert.Contains(shell.Inspector.Information, e => e.Message.Contains("default"));
+        Assert.Contains(shell.Inspector.Information, e => e.Message.Contains("mặc định"));
     }
 
     [Fact]

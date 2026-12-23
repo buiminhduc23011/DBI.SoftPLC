@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\DBI.Controller.Panel\PanelSession.cs" Link="PanelSession.cs" />
+    <ProjectReference Include="..\..\src\DBI.Controller.Studio.Core\DBI.Controller.Studio.Core.csproj" />
+  </ItemGroup>
+</Project>

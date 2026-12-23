@@ -2,9 +2,11 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <ApplicationIcon>..\..\assets\branding\app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="DBI.Controller.Tests" />
     <ProjectReference Include="..\DBI.Controller.Core\DBI.Controller.Core.csproj" />
     <ProjectReference Include="..\DBI.Controller.SDK\DBI.Controller.SDK.csproj" />
     <ProjectReference Include="..\DBI.Controller.Protocol\DBI.Controller.Protocol.csproj" />
@@ -20,6 +22,8 @@
     <ProjectReference Include="..\..\Drivers\DBI.Controller.Driver.FactoryIO\DBI.Controller.Driver.FactoryIO.csproj" />
     <ProjectReference Include="..\..\Drivers\DBI.Controller.Driver.Delta\DBI.Controller.Driver.Delta.csproj" />
     <ProjectReference Include="..\..\Drivers\DBI.Controller.Driver.Omron\DBI.Controller.Driver.Omron.csproj" />
+    <ProjectReference Include="..\..\Drivers\DBI.Controller.Driver.Registers\DBI.Controller.Driver.Registers.csproj" />
+    <ProjectReference Include="..\..\Drivers\DBI.Controller.Driver.Siemens\DBI.Controller.Driver.Siemens.csproj" />
   </ItemGroup>
 
 </Project>

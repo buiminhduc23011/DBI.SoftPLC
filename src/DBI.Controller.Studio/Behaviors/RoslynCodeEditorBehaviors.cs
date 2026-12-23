@@ -85,8 +85,9 @@ public static class RoslynCodeEditorBehaviors
         if (sender is not RoslynCodeEditor editor) return;
         if (editor.DataContext is not CodeEditorViewModel model || model.Overlay is null) return;
 
-        editor.SetValue(OverlayModelProperty, model.Overlay);
-        model.Overlay.MarkersChanged += (_, _) => ApplyMarkers(editor, model.Overlay);
+        if (editor.GetValue(OverlayTimerProperty) != null) return;
+        var overlay = model.Overlay;
+        editor.SetValue(OverlayModelProperty, overlay);
 
         // Vẽ lại theo vùng nhìn thấy mỗi 100ms khi monitoring bật — Task 13.4 (≤10Hz).
         var timer = new DispatcherTimer(DispatcherPriority.Background)
@@ -95,9 +96,15 @@ public static class RoslynCodeEditorBehaviors
         };
         timer.Tick += (_, _) =>
         {
-            if (!model.Overlay.Monitoring) return;
-            RefreshVisibleRange(editor, model.Overlay);
-            ApplyMarkers(editor, model.Overlay);
+            if (!overlay.Monitoring)
+            {
+                if (editor.GetValue(OverlayMarginProperty) != null) editor.ClearValue(OverlayMarginProperty);
+                return;
+            }
+            if (editor.GetValue(OverlayMarginProperty) == null)
+                editor.SetValue(OverlayMarginProperty, new OverlayMarkerMargin());
+            RefreshVisibleRange(editor, overlay);
+            ApplyMarkers(editor, overlay);
         };
         timer.Start();
         editor.SetValue(OverlayTimerProperty, timer);
@@ -108,7 +115,9 @@ public static class RoslynCodeEditorBehaviors
         if (sender is not RoslynCodeEditor editor) return;
 
         (editor.GetValue(OverlayTimerProperty) as DispatcherTimer)?.Stop();
-        editor.SetValue(OverlayTimerProperty, null);
+        editor.ClearValue(OverlayTimerProperty);
+        editor.ClearValue(OverlayMarginProperty);
+        editor.ClearValue(OverlayModelProperty);
     }
 
     private static void RefreshVisibleRange(RoslynCodeEditor editor, CodeOverlayViewModel overlay)
@@ -290,16 +299,13 @@ public static class RoslynCodeEditorBehaviors
         // vẫn cập nhật VM (plan phase-1 — race #16/#19).
         editor.TextChanged -= OnTextChanged;
         editor.TextChanged += OnTextChanged;
-        editor.TextArea.SetValue(EditorProperty, editor);
-        editor.TextArea.Caret.PositionChanged -= OnCaretPositionChanged;
-        editor.TextArea.Caret.PositionChanged += OnCaretPositionChanged;
-        UpdateCaretOnModel(editor, model);
-
-        // Nạp nội dung model.Text vào editor ngay từ đầu
+        // Không để con trỏ 1:1 của control vừa dựng ghi đè vị trí trong tab cũ.
         if (editor.Text != model.Text)
-        {
             ApplyModelTextToEditor(editor, model);
-        }
+        RestoreCaret(editor, model);
+        var tracking = new EditorTracking(editor, model);
+        editor.SetValue(TrackingProperty, tracking);
+        tracking.Attach();
 
         if (StudioRoslynWorkspace.Current is null)
         {
@@ -307,6 +313,7 @@ public static class RoslynCodeEditorBehaviors
             // phụ thuộc Roslyn. Init thật sẽ chạy khi workspace có mặt qua SaveAll/OpenProject
             // (OpenProject gọi lại từ Shell), còn editor hoạt động độc lập ngay từ bây giờ.
             AttachModelSync(editor, model);
+            ConsumePendingCaret(editor, model);
             return;
         }
 
@@ -335,6 +342,7 @@ public static class RoslynCodeEditorBehaviors
             {
                 var projectDirectory = Path.GetDirectoryName(model.AbsolutePath) ?? Environment.CurrentDirectory;
                 SetIsInitWrite(editor, true);
+                SetSyncing(editor, true);
                 ValueTask<DocumentId> initTask;
                 try
                 {
@@ -349,6 +357,8 @@ public static class RoslynCodeEditorBehaviors
                 {
                     // Exception đồng bộ (trước await) cũng phải gỡ cờ — không để marker kẹt.
                     SetIsInitWrite(editor, false);
+                    SetSyncing(editor, false);
+                    RestoreCaret(editor, model);
                 }
 
                 initDocumentId = await initTask;
@@ -425,17 +435,28 @@ public static class RoslynCodeEditorBehaviors
                 return;
             }
 
-            dispatcher.BeginInvoke(() =>
+            _ = UpdateEditorAsync(editor, model);
+        };
+
+        model.PropertyChanged += handler;
+        editor.SetValue(ModelSubscriptionProperty, new ModelSubscription(model, handler));
+        SetIsModelSyncAttached(editor, true);
+    }
+
+    private static async Task UpdateEditorAsync(RoslynCodeEditor editor, CodeEditorViewModel model)
+    {
+        try
+        {
+#pragma warning disable VSTHRD001 // WPF độc lập, cần chính dispatcher của editor đang được đồng bộ.
+            await editor.Dispatcher.InvokeAsync(() =>
             {
                 // Editor có thể đã unload giữa chừng — bỏ qua khi đó.
                 if (GetLoaded(editor) && ReferenceEquals(editor.DataContext, model))
                     ApplyModelTextToEditor(editor, model);
             });
-        };
-
-        model.PropertyChanged += handler;
-        editor.SetValue(ModelSubscriptionProperty, handler);
-        SetIsModelSyncAttached(editor, true);
+#pragma warning restore VSTHRD001
+        }
+        catch (TaskCanceledException) { /* Cửa sổ đang đóng. */ }
     }
 
     private static void ApplyModelTextToEditor(RoslynCodeEditor editor, CodeEditorViewModel model)
@@ -452,7 +473,10 @@ public static class RoslynCodeEditorBehaviors
             if (editor.Text != incoming)
             {
                 int caret = Math.Min(editor.CaretOffset, incoming.Length);
-                editor.Text = incoming;
+                // Chèn khai báo và lời gọi là một thao tác Ctrl+Z. Không xóa lịch sử gõ trước đó.
+                if (model.IsInsertion && editor.Document != null)
+                    editor.Document.Replace(0, editor.Document.TextLength, incoming);
+                else editor.Text = incoming;
                 editor.CaretOffset = caret; // pending consume ngay sau sẽ đặt lại nếu có chèn
             }
             ConsumePendingCaret(editor, model);
@@ -466,40 +490,73 @@ public static class RoslynCodeEditorBehaviors
 
     private static void ConsumePendingCaret(RoslynCodeEditor editor, CodeEditorViewModel model)
     {
+        bool focus = model.FocusAtCaret;
+        int selection = model.PendingSelectionLength;
         if (!model.TryTakePendingCaretOffset(out int offset)) return;
 
         offset = Math.Clamp(offset, 0, editor.Document?.TextLength ?? offset);
         editor.TextArea.Caret.Offset = offset;
         UpdateCaretOnModel(editor, model);
+        if (focus)
+        {
+            int length = Math.Min(selection, editor.Text.Length - offset);
+            editor.Select(offset, length);
+            model.UpdateSelection(offset, length);
+            UpdateCaretOnModel(editor, model);
+            editor.ScrollTo(model.CaretLine, model.CaretColumn);
+            editor.TextArea.Focus();
+        }
     }
 
-    private static void OnCaretPositionChanged(object? sender, EventArgs e)
+    private sealed record ModelSubscription(CodeEditorViewModel Model, System.ComponentModel.PropertyChangedEventHandler Handler);
+
+    private static readonly DependencyProperty TrackingProperty =
+        DependencyProperty.RegisterAttached("Tracking", typeof(EditorTracking), typeof(RoslynCodeEditorBehaviors));
+
+    // AvalonEdit phát PositionChanged từ Caret. Giữ editor sở hữu trực tiếp để không
+    // phụ thuộc tên hoặc khả năng truy cập các thành viên nội bộ của thư viện.
+    private sealed class EditorTracking(RoslynCodeEditor editor, CodeEditorViewModel model)
     {
-        if (sender is not ICSharpCode.AvalonEdit.Editing.Caret caret) return;
-        var area = GetTextAreaOf(caret);
-        if (area?.GetValue(EditorProperty) is not RoslynCodeEditor owner) return;
-        if (GetSyncing(owner)) return; // đang áp text từ VM — không vòng
-        if (owner.DataContext is not CodeEditorViewModel model) return;
+        public void Attach()
+        {
+            editor.TextArea.Caret.PositionChanged += Update;
+            editor.TextArea.SelectionChanged += Update;
+            editor.TextArea.LostKeyboardFocus += Update;
+        }
 
-        UpdateCaretOnModel(owner, model);
+        public void Detach()
+        {
+            editor.TextArea.Caret.PositionChanged -= Update;
+            editor.TextArea.SelectionChanged -= Update;
+            editor.TextArea.LostKeyboardFocus -= Update;
+        }
+
+        private void Update(object? sender, EventArgs args)
+        {
+            if (GetSyncing(editor) || !ReferenceEquals(editor.DataContext, model)) return;
+            UpdateCaretOnModel(editor, model);
+            model.UpdateSelection(editor.SelectionStart, editor.SelectionLength);
+        }
     }
 
-    private static ICSharpCode.AvalonEdit.Editing.TextArea? GetTextAreaOf(ICSharpCode.AvalonEdit.Editing.Caret caret)
+    private static void RestoreCaret(RoslynCodeEditor editor, CodeEditorViewModel model)
     {
-        // Caret giữ TextArea ở property internal/public tuỳ version — tra bằng reflection một lần.
-        var prop = typeof(ICSharpCode.AvalonEdit.Editing.Caret).GetProperty(
-            "TextArea",
-            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        return prop?.GetValue(caret) as ICSharpCode.AvalonEdit.Editing.TextArea;
+        if (editor.Document is not { } document || model.FocusAtCaret) return;
+        int line = Math.Clamp(model.CaretLine, 1, document.LineCount);
+        var row = document.GetLineByNumber(line);
+        int caret = row.Offset + Math.Clamp(model.CaretColumn - 1, 0, row.Length);
+        var (start, length) = model.Selection;
+        bool restoreSelection = length > 0 && start >= 0 && start <= document.TextLength - length &&
+            (caret == start || caret == start + length);
+        SetSyncing(editor, true);
+        try
+        {
+            editor.Select(restoreSelection ? start : caret, restoreSelection ? length : 0);
+            editor.CaretOffset = caret;
+            UpdateCaretOnModel(editor, model);
+        }
+        finally { SetSyncing(editor, false); }
     }
-
-    /// <summary>Editor sở hữu TextArea — gắn lúc attach để handler tĩnh tìm lại nhanh.</summary>
-    private static readonly DependencyProperty EditorProperty =
-        DependencyProperty.RegisterAttached(
-            "Editor",
-            typeof(object),
-            typeof(RoslynCodeEditorBehaviors),
-            new PropertyMetadata(null));
 
     /// <summary>Đẩy vị trí caret (1-based) từ editor về VM — nguồn sự thật cho InsertAtCaret.</summary>
     private static void UpdateCaretOnModel(RoslynCodeEditor editor, CodeEditorViewModel model)
@@ -521,13 +578,17 @@ public static class RoslynCodeEditorBehaviors
     private static void DetachEditor(RoslynCodeEditor editor)
     {
         editor.TextChanged -= OnTextChanged;
-        editor.TextArea.Caret.PositionChanged -= OnCaretPositionChanged;
-
-        if (editor.DataContext is CodeEditorViewModel model &&
-            editor.GetValue(ModelSubscriptionProperty) is System.ComponentModel.PropertyChangedEventHandler handler)
+        if (editor.GetValue(TrackingProperty) is EditorTracking tracking)
         {
-            model.PropertyChanged -= handler;
-            editor.SetValue(ModelSubscriptionProperty, null);
+            tracking.Detach();
+            editor.ClearValue(TrackingProperty);
+        }
+
+        // DataContextChanged đã đổi sang tab mới khi gọi DetachEditor.
+        if (editor.GetValue(ModelSubscriptionProperty) is ModelSubscription subscription)
+        {
+            subscription.Model.PropertyChanged -= subscription.Handler;
+            editor.ClearValue(ModelSubscriptionProperty);
         }
         SetIsModelSyncAttached(editor, false);
 
@@ -561,7 +622,11 @@ public static class RoslynCodeEditorBehaviors
         // Cờ chống vọng của ApplyModelTextToEditor — chỉ chặn GHI NGƯỢC VM; debounce
         // UpdateDocument vẫn chạy cho cả thay đổi lập trình.
         if (!suppressModelWrite && !GetSyncing(editor))
+        {
             model.Text = editor.Text;
+            UpdateCaretOnModel(editor, model);
+            model.UpdateSelection(editor.SelectionStart, editor.SelectionLength);
+        }
 
         var timer = (DispatcherTimer?)editor.GetValue(TimerProperty);
         if (timer is null)
@@ -643,7 +708,7 @@ internal sealed class OverlayMarkerMargin : AbstractMargin
                 markerBrush,
                 VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
-            drawingContext.DrawText(text, new Point(4, y - text.Height / 2));
+            drawingContext.DrawText(text, new Point(4, y - TextView.ScrollOffset.Y - text.Height / 2));
         }
     }
 }

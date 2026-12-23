@@ -27,9 +27,17 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
     private Task? _statusLoop;
     private Task? _deviceStatesLoop;
     private Task? _pushLoop;
+    private readonly Dictionary<string, TagValueUpdate> _latest = new(StringComparer.OrdinalIgnoreCase);
+    private bool _uiPending;
+    private StatusResponse? _shown;
+    private readonly SemaphoreSlim _connect = new(1, 1);
+    private readonly SemaphoreSlim _subscriptions = new(1, 1);
+    private readonly Dictionary<string, int> _subscribed = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _retry;
     private Task? _reconnectLoop;
 
     private RuntimeConnectionTarget _target = new();
+    public RuntimeConnectionTarget Target => _target;
     private RuntimeClientState _state = RuntimeClientState.Disconnected;
     private int _disposed;
 
@@ -53,7 +61,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
     /// <summary>Bật tự kết nối lại. Tắt trong test để không có task chạy nền ngoài ý muốn.</summary>
     public bool AutoReconnect { get; set; } = true;
 
-    public string StudioVersion { get; set; } = "1.0.0";
+    public string StudioVersion { get; set; } = typeof(NamedPipeRuntimeClient).Assembly.GetName().Version!.ToString(3);
 
     public RuntimeClientState State
     {
@@ -75,39 +83,64 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
     {
         ArgumentNullException.ThrowIfNull(target);
 
-        _target = target;
-        await TearDownSessionAsync().ConfigureAwait(false);
-
-        SetState(RuntimeClientState.Connecting);
-
+        await _connect.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var transport = _transportFactory(target.PipeName, target.Host);
-            await transport.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            ObjectDisposedException.ThrowIf(_disposed != 0, this);
+            if (State == RuntimeClientState.Connected && target == _target && _transport?.IsConnected == true)
+                return true;
 
-            var handshake = await HandshakeAsync(transport, cancellationToken).ConfigureAwait(false);
+            if (_retry is not null) await _retry.CancelAsync().ConfigureAwait(false);
+            return await ConnectCoreAsync(target, cancellationToken).ConfigureAwait(false);
+        }
+        finally { _connect.Release(); }
+    }
 
-            if (handshake is null)
-            {
-                await transport.DisposeAsync().ConfigureAwait(false);
-                SetState(RuntimeClientState.Disconnected);
-                return false;
-            }
+    private async Task<bool> ConnectCoreAsync(RuntimeConnectionTarget target, CancellationToken ct)
+    {
+        SetState(RuntimeClientState.Connecting);
+        await TearDownSessionAsync().ConfigureAwait(false);
+        _target = target;
+        IIpcTransport? transport = null;
+        try
+        {
+            if (!target.IsLocal || !ProtocolConstants.IsValidPipeName(target.PipeName))
+                throw new InvalidOperationException("Chỉ hỗ trợ Named Pipe cục bộ với tên hợp lệ.");
+
+            transport = _transportFactory(target.PipeName, ".");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(6));
+            await transport.ConnectAsync(timeout.Token).ConfigureAwait(false);
+            var hello = await HandshakeAsync(transport, timeout.Token).ConfigureAwait(false);
+            if (hello?.ProtocolVersion != ProtocolConstants.ProtocolVersion)
+                throw new InvalidOperationException("Studio và Runtime khác phiên bản giao thức.");
+
+            var status = await transport.SendAsync(NewRequest(CommandType.GetStatus), timeout.Token).ConfigureAwait(false);
+            if (!status.Ok || ProtocolJson.Deserialize<StatusResponse>(status.PayloadJson) is not { } initial)
+                throw new InvalidOperationException(status.Error ?? "Không đọc được trạng thái Runtime.");
 
             _transport = transport;
+            transport = null;
             _sessionCts = new CancellationTokenSource();
-
-            _statusLoop = Task.Run(() => StatusLoopAsync(_sessionCts.Token), CancellationToken.None);
-            _deviceStatesLoop = Task.Run(() => DeviceStatesLoopAsync(_sessionCts.Token), CancellationToken.None);
-            _pushLoop = Task.Run(() => PushLoopAsync(_sessionCts.Token), CancellationToken.None);
-
+            var token = _sessionCts.Token;
             SetState(RuntimeClientState.Connected);
+            PublishStatus(initial);
+            _statusLoop = Task.Run(() => StatusLoopAsync(token), CancellationToken.None);
+            _deviceStatesLoop = Task.Run(() => DeviceStatesLoopAsync(token), CancellationToken.None);
+            _pushLoop = Task.Run(() => PushLoopAsync(token), CancellationToken.None);
             return true;
         }
-        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException
+            or OperationCanceledException or InvalidOperationException or System.Text.Json.JsonException)
         {
             SetState(RuntimeClientState.Disconnected);
+            if (ct.IsCancellationRequested) throw;
+            RaiseConnectionLost($"Không kết nối được Runtime · {ex.Message}");
             return false;
+        }
+        finally
+        {
+            if (transport is not null) await transport.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -130,42 +163,61 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
 
     public async Task DisconnectAsync()
     {
-        AutoReconnect = false;
-        await TearDownSessionAsync().ConfigureAwait(false);
-        SetState(RuntimeClientState.Disconnected);
+        await _connect.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            SetState(RuntimeClientState.Disconnected);
+            if (_retry is not null) await _retry.CancelAsync().ConfigureAwait(false);
+            await TearDownSessionAsync().ConfigureAwait(false);
+        }
+        finally { _connect.Release(); }
     }
 
     // ── Lệnh ─────────────────────────────────────────────────────────────────────
 
-    public async Task<DeployResult> DeployAsync(
+    public Task<DeployResult> DeployAsync(
         byte[] assembly,
         IEnumerable<TagRoute> routes,
         IEnumerable<DeviceSpec> devices,
-        CancellationToken cancellationToken = default)
-    {
-        var payload = new DeployRequest(assembly, routes.ToList(), devices.ToList());
+        CancellationToken cancellationToken = default) =>
+        DeployProjectAsync(new DeployRequest(assembly, routes.ToList(), devices.ToList()), cancellationToken);
 
+    public async Task<DeployResult> DeployProjectAsync(DeployRequest payload, CancellationToken cancellationToken = default, CommandTarget? target = null)
+    {
         try
         {
-            var response = await SendAsync(NewRequest(CommandType.Deploy, payload), cancellationToken)
+            var response = await SendAsync(TargetedRequest(CommandType.Deploy, target, payload), cancellationToken)
                 .ConfigureAwait(false);
 
+            if (response.Ok)
+            {
+                var status = await SendAsync(NewRequest(CommandType.GetStatus), cancellationToken).ConfigureAwait(false);
+                if (status.Ok && ProtocolJson.Deserialize<StatusResponse>(status.PayloadJson) is { } updated) PublishStatus(updated);
+            }
             return response.Ok ? DeployResult.Succeeded : new DeployResult(false, response.Error);
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
         {
             // Mất kết nối giữa lúc deploy: trả lỗi rõ ràng chứ không treo UI mãi mãi.
             return new DeployResult(false, $"Mất kết nối tới Runtime giữa lúc nạp chương trình: {ex.Message}");
         }
     }
 
-    public Task StartAsync(CancellationToken ct = default) => SendCommandAsync(CommandType.Start, ct);
+    public Task StartAsync(CancellationToken ct = default, CommandTarget? target = null) => SendCommandAsync(CommandType.Start, ct, target);
     public Task StopAsync(CancellationToken ct = default) => SendCommandAsync(CommandType.Stop, ct);
-    public Task ResetAsync(CancellationToken ct = default) => SendCommandAsync(CommandType.Reset, ct);
+    public Task ResetAsync(CancellationToken ct = default, CommandTarget? target = null) => SendCommandAsync(CommandType.Reset, ct, target);
 
-    private async Task SendCommandAsync(CommandType type, CancellationToken ct)
+    private IpcRequest TargetedRequest(CommandType type, CommandTarget? target, object? payload = null)
     {
-        var response = await SendAsync(NewRequest(type), ct).ConfigureAwait(false);
+        if (LastStatus is not { Transition: null } status || target != null && !target.Matches(status))
+            throw new InvalidOperationException("Phiên Runtime đã đổi. Kiểm tra lại trước khi thao tác.");
+        return NewRequest(type, payload) with { Target = target ?? CommandTarget.From(status) };
+    }
+
+    private async Task SendCommandAsync(CommandType type, CancellationToken ct, CommandTarget? target = null)
+    {
+        var request = type == CommandType.Stop ? NewRequest(type) : TargetedRequest(type, target);
+        var response = await SendAsync(request, ct).ConfigureAwait(false);
 
         if (!response.Ok)
             throw new InvalidOperationException(response.Error ?? $"Lệnh {type} thất bại.");
@@ -174,36 +226,140 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         if (status is not null) PublishStatus(status);
     }
 
+    public async Task ShutdownAsync(CancellationToken ct = default, CommandTarget? target = null)
+    {
+        bool previous = AutoReconnect;
+        AutoReconnect = false;
+        try
+        {
+            var result = await SendAsync(TargetedRequest(CommandType.Shutdown, target), ct).ConfigureAwait(false);
+            if (!result.Ok) throw new InvalidOperationException(result.Error);
+            await DisconnectAsync().ConfigureAwait(false);
+        }
+        finally { AutoReconnect = previous; }
+    }
+
+    public Task RollbackAsync(CancellationToken ct = default, CommandTarget? target = null) => SendCommandAsync(CommandType.Rollback, ct, target);
+
+    public async Task<RuntimeDiagnostics> GetDiagnosticsAsync(CommandTarget target, CancellationToken ct = default)
+    {
+        var response = await SendAsync(TargetedRequest(CommandType.GetDiagnostics, target), ct).ConfigureAwait(false);
+        if (!response.Ok) throw new InvalidOperationException(response.Error);
+        var report = ProtocolJson.Deserialize<RuntimeDiagnostics>(response.PayloadJson);
+        if (report == null || !target.Matches(report.Status) || target.RunId != report.Cycles.RunId ||
+            !string.Equals(report.Pipe, _target?.PipeName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Báo cáo không khớp với phiên Runtime đã chọn.");
+        return report;
+    }
+
+    public async Task<DeploymentInfo> GetDeploymentInfoAsync(CommandTarget target, CancellationToken ct = default)
+    {
+        var response = await SendAsync(TargetedRequest(CommandType.GetDeploymentInfo, target), ct).ConfigureAwait(false);
+        if (!response.Ok) throw new InvalidOperationException(response.Error);
+        var data = ProtocolJson.Deserialize<DeploymentInfo>(response.PayloadJson);
+        if (data?.Target != target || !target.Matches(LastStatus))
+            throw new InvalidOperationException("Phiên Runtime đã thay đổi. Hãy đối chiếu lại.");
+        return data;
+    }
+
+    public Task<TraceCapture> StartTraceAsync(TraceSettings settings, CancellationToken ct = default) =>
+        TraceAsync(CommandType.StartTrace, settings, ct);
+
+    public Task<TraceCapture> ReadTraceAsync(Guid traceId, bool stop = false, CancellationToken ct = default) =>
+        TraceAsync(stop ? CommandType.StopTrace : CommandType.ReadTrace, new TraceQuery(traceId), ct);
+
+    private async Task<TraceCapture> TraceAsync(CommandType type, object payload, CancellationToken ct)
+    {
+        var response = await SendAsync(NewRequest(type, payload), ct).ConfigureAwait(false);
+        if (!response.Ok) throw new InvalidOperationException(response.Error);
+        return ProtocolJson.Deserialize<TraceCapture>(response.PayloadJson)
+            ?? throw new InvalidDataException("Không đọc được bản ghi tín hiệu.");
+    }
+
+    public async Task<CycleBatch> GetCyclesAsync(CycleRequest request, CancellationToken ct = default)
+    {
+        var response = await SendAsync(NewRequest(CommandType.GetCycles, request), ct).ConfigureAwait(false);
+        if (!response.Ok) throw new InvalidOperationException(response.Error);
+        return ProtocolJson.Deserialize<CycleBatch>(response.PayloadJson)
+            ?? throw new InvalidDataException("Không đọc được dữ liệu chu kỳ.");
+    }
+
+    public async Task<IReadOnlyList<RuntimeEvent>> GetEventsAsync(CancellationToken ct = default)
+    {
+        var response = await SendAsync(NewRequest(CommandType.GetEvents), ct).ConfigureAwait(false);
+        if (!response.Ok) throw new InvalidOperationException(response.Error);
+        return ProtocolJson.Deserialize<EventLogResponse>(response.PayloadJson)?.Events ?? [];
+    }
+
+    public async Task<WriteTagResponse> SetSimulationInputAsync(string tagName, object value, CancellationToken ct = default)
+    {
+        var response = await SendAsync(NewRequest(CommandType.SetSimulationInput,
+            new WriteTagRequest(tagName, ProtocolJson.Serialize(value), ExpectedRunId())), ct).ConfigureAwait(false);
+        return new(response.Ok, response.Error);
+    }
+
     public Task SubscribeTagsAsync(IEnumerable<string> tagNames, CancellationToken ct = default) =>
-        SendAsync(NewRequest(CommandType.SubscribeTags, new SubscribeTagsRequest(tagNames.ToList())), ct);
+        ChangeSubscriptionsAsync(tagNames.ToArray(), true, ct);
 
     public Task UnsubscribeTagsAsync(IEnumerable<string> tagNames, CancellationToken ct = default) =>
-        SendAsync(NewRequest(CommandType.UnsubscribeTags, new SubscribeTagsRequest(tagNames.ToList())), ct);
+        ChangeSubscriptionsAsync(tagNames.ToArray(), false, ct);
+
+    // Watch và overlay có thể cùng theo dõi một tag. Chỉ ngừng khi không còn người xem.
+    private async Task ChangeSubscriptionsAsync(string[] names, bool subscribe, CancellationToken ct)
+    {
+        await _subscriptions.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (State != RuntimeClientState.Connected) return;
+            var requested = names.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var changed = requested.Where(name => subscribe || _subscribed.GetValueOrDefault(name) == 1).ToList();
+            if (changed.Count > 0)
+            {
+                // Cửa sổ mới cần ngay giá trị hiện tại, kể cả khi đã có cửa sổ khác theo dõi.
+                var reply = await SendAsync(NewRequest(subscribe ? CommandType.SubscribeTags : CommandType.UnsubscribeTags,
+                    new SubscribeTagsRequest(changed)), ct).ConfigureAwait(false);
+                if (!reply.Ok) throw new InvalidOperationException(reply.Error);
+            }
+            foreach (var name in requested)
+            {
+                int next = _subscribed.GetValueOrDefault(name) + (subscribe ? 1 : -1);
+                if (next <= 0) _subscribed.Remove(name);
+                else _subscribed[name] = next;
+            }
+        }
+        finally { _subscriptions.Release(); }
+    }
 
     public async Task<bool> ForceTagAsync(string tagName, object value, bool enable, CancellationToken ct = default)
     {
-        var payload = new ForceTagRequest(tagName, ProtocolJson.Serialize(value), enable);
+        var payload = new ForceTagRequest(tagName, ProtocolJson.Serialize(value), enable, ExpectedRunId());
         var response = await SendAsync(NewRequest(CommandType.ForceTag, payload), ct).ConfigureAwait(false);
 
         return response.Ok;
     }
 
+    public async Task ReleaseAllForcesAsync(IReadOnlyList<ForceInfo> expected, CancellationToken ct = default)
+    {
+        var payload = new ReleaseForcesRequest(ExpectedRunId(), [.. expected]);
+        var response = await SendAsync(NewRequest(CommandType.ReleaseAllForces, payload), ct).ConfigureAwait(false);
+        if (!response.Ok) throw new InvalidOperationException(response.Error ?? "Gỡ Force thất bại.");
+    }
+
     public async Task<IReadOnlyList<ForceInfo>> GetForcesAsync(CancellationToken ct = default)
     {
         var response = await SendAsync(NewRequest(CommandType.GetForceList), ct).ConfigureAwait(false);
-        return response.Ok
-            ? ProtocolJson.Deserialize<ForceListResponse>(response.PayloadJson)?.Forces ?? []
-            : [];
+        if (!response.Ok) throw new InvalidOperationException(response.Error ?? "Không truy vấn được danh sách Force.");
+        return ProtocolJson.Deserialize<ForceListResponse>(response.PayloadJson)?.Forces
+            ?? throw new InvalidDataException("Danh sách Force không hợp lệ.");
     }
 
     public async Task<IReadOnlyList<DeviceStateInfo>> GetDeviceStatesAsync(CancellationToken ct = default)
     {
         var response = await SendAsync(NewRequest(CommandType.GetDeviceStates), ct).ConfigureAwait(false);
 
-        if (!response.Ok) return Array.Empty<DeviceStateInfo>();
-
+        if (!response.Ok) throw new InvalidOperationException(response.Error ?? "Không truy vấn được trạng thái thiết bị.");
         return ProtocolJson.Deserialize<DeviceStatesResponse>(response.PayloadJson)?.Devices
-            ?? (IReadOnlyList<DeviceStateInfo>)Array.Empty<DeviceStateInfo>();
+            ?? throw new InvalidDataException("Dữ liệu trạng thái thiết bị không hợp lệ.");
     }
 
     public async Task<TestConnectionResponse> TestDeviceConnectionAsync(DeviceSpec device, CancellationToken ct = default)
@@ -221,7 +377,7 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
     public async Task<WriteTagResponse> WriteTagAsync(string tagName, object value, CancellationToken ct = default)
     {
         var response = await SendAsync(
-            NewRequest(CommandType.WriteTag, new WriteTagRequest(tagName, ProtocolJson.Serialize(value))), ct)
+            NewRequest(CommandType.WriteTag, new WriteTagRequest(tagName, ProtocolJson.Serialize(value), ExpectedRunId())), ct)
             .ConfigureAwait(false);
 
         return response.Ok
@@ -229,15 +385,19 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
             : new WriteTagResponse(false, response.Error ?? "Ghi tag thất bại.");
     }
 
+    private Guid ExpectedRunId() => LastStatus is { State: RuntimeState.Running, Transition: null } online && online.RunId != Guid.Empty
+        ? online.RunId : throw new InvalidOperationException("Cần đúng phiên RUN để thay đổi tín hiệu.");
+
     private static IpcRequest NewRequest(CommandType type, object? payload = null) =>
         new(Guid.NewGuid().ToString("N"), type, payload is null ? null : ProtocolJson.Serialize(payload));
 
-    private Task<IpcResponse> SendAsync(IpcRequest request, CancellationToken ct)
+    private async Task<IpcResponse> SendAsync(IpcRequest request, CancellationToken ct)
     {
-        var transport = _transport
-            ?? throw new InvalidOperationException("Chưa kết nối tới Runtime.");
-
-        return transport.SendAsync(request, ct);
+        var transport = _transport ?? throw new InvalidOperationException("Chưa kết nối tới Runtime.");
+        var response = await transport.SendAsync(request, ct).ConfigureAwait(false);
+        if (transport != _transport || State != RuntimeClientState.Connected)
+            throw new IOException("Phiên kết nối Runtime đã đổi.");
+        return response;
     }
 
     // ── Vòng nền ─────────────────────────────────────────────────────────────────
@@ -248,23 +408,22 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         {
             try
             {
-                var response = await SendAsync(NewRequest(CommandType.GetStatus), ct).ConfigureAwait(false);
-
-                if (response.Ok)
-                {
-                    var status = ProtocolJson.Deserialize<StatusResponse>(response.PayloadJson);
-                    if (status is not null) PublishStatus(status);
-                }
+                using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                heartbeat.CancelAfter(TimeSpan.FromSeconds(4));
+                var response = await SendAsync(NewRequest(CommandType.GetStatus), heartbeat.Token).ConfigureAwait(false);
+                if (!response.Ok || ProtocolJson.Deserialize<StatusResponse>(response.PayloadJson) is not { } status)
+                    throw new InvalidDataException(response.Error ?? "Runtime không trả về trạng thái.");
+                PublishStatus(status);
 
                 await Task.Delay(StatusPollIntervalMs, ct).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 return;
             }
             catch (Exception ex)
             {
-                HandleConnectionDropped($"Mất kết nối tới Runtime: {ex.Message}");
+                if (!ct.IsCancellationRequested) HandleConnectionDropped($"Mất kết nối tới Runtime · {ex.Message}");
                 return;
             }
         }
@@ -286,22 +445,21 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
 
                 await Task.Delay(DeviceStatesPollIntervalMs, ct).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 return;
             }
-            catch
+            catch (Exception ex)
             {
-                // Trạng thái thiết bị là tiện ích theo dõi — mất một vòng thì bỏ qua,
-                // vòng StatusLoopAsync mới là bên phát hiện đứt kết nối.
+                if (!ct.IsCancellationRequested) HandleConnectionDropped(ex.Message);
+                return;
             }
         }
     }
 
     private void RaiseDeviceStates(IReadOnlyList<DeviceStateInfo> states)
     {
-        if (_uiContext is not null) _uiContext.Post(_ => DeviceStatesChanged?.Invoke(this, states), null);
-        else DeviceStatesChanged?.Invoke(this, states);
+        Raise(DeviceStatesChanged, states);
     }
 
     private async Task PushLoopAsync(CancellationToken ct)
@@ -317,8 +475,8 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
                 {
                     case ProtocolConstants.TagChannel:
                         var batch = ProtocolJson.Deserialize<TagValueBatch>(push.PayloadJson);
-                        foreach (var update in batch?.Updates ?? new List<TagValueUpdate>())
-                            Raise(TagValueChanged, update);
+                        if (batch is null) break;
+                        RaiseBatch(batch);
                         break;
 
                     case ProtocolConstants.FaultChannel:
@@ -328,57 +486,137 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Phiên đã đóng.
         }
         catch (Exception ex)
         {
-            HandleConnectionDropped($"Mất luồng dữ liệu từ Runtime: {ex.Message}");
+            if (!ct.IsCancellationRequested) HandleConnectionDropped($"Mất luồng dữ liệu từ Runtime · {ex.Message}");
         }
     }
 
+    private void RaiseBatch(TagValueBatch batch)
+    {
+        // Nếu UI bận, giữ một mẫu mới nhất cho mỗi tag và một callback duy nhất.
+        CancellationTokenSource session;
+        lock (_gate)
+        {
+            if (_sessionCts == null || _state != RuntimeClientState.Connected ||
+                !batch.Matches(LastStatus) || !batch.Matches(_shown)) return;
+            session = _sessionCts;
+            foreach (var update in batch.Updates) _latest[update.TagName] = update;
+            if (_uiPending) return;
+            _uiPending = true;
+        }
+        UiDispatch.Post(_uiContext, () =>
+        {
+            TagValueUpdate[] pending;
+            lock (_gate)
+            {
+                if (session != _sessionCts) return;
+                _uiPending = false;
+                pending = _state == RuntimeClientState.Connected && SameImage(_shown, LastStatus)
+                    ? _latest.Values.ToArray() : [];
+                _latest.Clear();
+            }
+            foreach (var update in pending) TagValueChanged?.Invoke(this, update);
+        });
+    }
+
+    private static bool SameImage(StatusResponse? a, StatusResponse? b) =>
+        a != null && b != null && a.State == b.State && a.RunId == b.RunId &&
+        a.Revision == b.Revision && a.Transition == b.Transition;
+
     private void PublishStatus(StatusResponse status)
     {
-        LastStatus = status;
-        Raise(StatusUpdated, status);
+        lock (_gate)
+        {
+            if (_state != RuntimeClientState.Connected || status.Sequence > 0 && LastStatus?.Sequence >= status.Sequence)
+                return;
+            if (!SameImage(LastStatus, status)) _latest.Clear();
+            LastStatus = status;
+        }
+        UiDispatch.Post(_uiContext, () =>
+        {
+            bool refresh;
+            CancellationToken token;
+            lock (_gate)
+            {
+                if (!ReferenceEquals(LastStatus, status) || _state != RuntimeClientState.Connected || _sessionCts == null)
+                    return;
+                refresh = !SameImage(_shown, status) && status.Transition == null &&
+                    status.State is RuntimeState.Running or RuntimeState.Stopped;
+                _shown = status;
+                token = _sessionCts.Token;
+            }
+            StatusUpdated?.Invoke(this, status);
+            if (refresh) _ = RefreshImageAsync(token);
+        });
+    }
+
+    private async Task RefreshImageAsync(CancellationToken ct)
+    {
+        // Lô đầu có thể đến trước GetStatus. Xin lại giá trị kể cả khi tag đứng yên,
+        // không làm tăng số cửa sổ sở hữu đăng ký.
+        try
+        {
+            await _subscriptions.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (_subscribed.Count == 0 || ct.IsCancellationRequested) return;
+                var reply = await SendAsync(NewRequest(CommandType.SubscribeTags,
+                    new SubscribeTagsRequest([.. _subscribed.Keys])), ct).ConfigureAwait(false);
+                if (!reply.Ok) throw new InvalidDataException(reply.Error ?? "Không đọc được tín hiệu.");
+            }
+            finally { _subscriptions.Release(); }
+        }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested) HandleConnectionDropped(ex.Message);
+        }
     }
 
     // ── Mất kết nối và nối lại ───────────────────────────────────────────────────
 
     private void HandleConnectionDropped(string reason)
     {
+        RuntimeClientState state;
         lock (_gate)
         {
-            if (_state is RuntimeClientState.Disconnected or RuntimeClientState.Reconnecting) return;
+            if (_state != RuntimeClientState.Connected || _disposed != 0) return;
+            _state = state = AutoReconnect ? RuntimeClientState.Reconnecting : RuntimeClientState.Disconnected;
+            LastStatus = null;
+            if (AutoReconnect)
+            {
+                _retry?.Dispose();
+                _retry = new CancellationTokenSource();
+                var token = _retry.Token;
+                _reconnectLoop = Task.Run(() => ReconnectLoopAsync(token), CancellationToken.None);
+            }
         }
-
+        Raise(StateChanged, state);
         RaiseConnectionLost(reason);
-
-        if (!AutoReconnect)
-        {
-            SetState(RuntimeClientState.Disconnected);
-            return;
-        }
-
-        SetState(RuntimeClientState.Reconnecting);
-        _reconnectLoop = Task.Run(ReconnectLoopAsync, CancellationToken.None);
     }
 
-    private async Task ReconnectLoopAsync()
+    private async Task ReconnectLoopAsync(CancellationToken ct)
     {
-        for (int attempt = 0; AutoReconnect && Volatile.Read(ref _disposed) == 0; attempt++)
+        try
         {
-            var delay = ReconnectBackoff[Math.Min(attempt, ReconnectBackoff.Length - 1)];
-            await Task.Delay(delay).ConfigureAwait(false);
-
-            if (!AutoReconnect || Volatile.Read(ref _disposed) == 1) return;
-
-            // Giữ nguyên AutoReconnect: ConnectAsync không được tự tắt nó.
-            if (await ConnectAsync(_target).ConfigureAwait(false)) return;
-
-            SetState(RuntimeClientState.Reconnecting);
+            for (int i = 0; AutoReconnect && _disposed == 0; i++)
+            {
+                await Task.Delay(ReconnectBackoff[Math.Min(i, ReconnectBackoff.Length - 1)], ct).ConfigureAwait(false);
+                await _connect.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (await ConnectCoreAsync(_target, ct).ConfigureAwait(false)) return;
+                    SetState(RuntimeClientState.Reconnecting);
+                }
+                finally { _connect.Release(); }
+            }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private async Task TearDownSessionAsync()
@@ -391,7 +629,12 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         {
             cts = _sessionCts;
             transport = _transport;
-            loops = new[] { _statusLoop, _pushLoop };
+            loops = [_statusLoop, _pushLoop, _deviceStatesLoop];
+            _deviceStatesLoop = null;
+            _shown = null;
+            _latest.Clear();
+            _uiPending = false;
+            LastStatus = null;
 
             _sessionCts = null;
             _transport = null;
@@ -399,7 +642,10 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
             _pushLoop = null;
         }
 
-        cts?.Cancel();
+        if (cts is not null) await cts.CancelAsync().ConfigureAwait(false);
+        await _subscriptions.WaitAsync().ConfigureAwait(false);
+        try { _subscribed.Clear(); }
+        finally { _subscriptions.Release(); }
 
         foreach (var loop in loops)
         {
@@ -441,7 +687,11 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
             return;
         }
 
-        _uiContext.Post(_ => handler(this, args), null);
+        var session = _sessionCts;
+        UiDispatch.Post(_uiContext, () =>
+        {
+            if (args is RuntimeClientState or string || session == _sessionCts) handler(this, args);
+        });
     }
 
     public async ValueTask DisposeAsync()
@@ -449,14 +699,14 @@ public sealed class NamedPipeRuntimeClient : IRuntimeClient
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
 
         AutoReconnect = false;
-        await TearDownSessionAsync().ConfigureAwait(false);
+        await DisconnectAsync().ConfigureAwait(false);
 
         if (_reconnectLoop is not null)
         {
-            try { await _reconnectLoop.ConfigureAwait(false); }
+            try { await _reconnectLoop.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
             catch (OperationCanceledException) { }
         }
 
-        SetState(RuntimeClientState.Disconnected);
+        _retry?.Dispose();
     }
 }

@@ -1,49 +1,90 @@
+using System.Diagnostics;
 using DBI.Controller.Core.Interfaces;
 using DBI.Controller.Core.Models;
 
 namespace DBI.Controller.Runtime.Drivers;
 
-/// <summary>
-/// Quản lý vòng đời driver và phân phát I/O theo bảng định tuyến.
-/// </summary>
-public class DriverManager
+public class DriverManager(TagRoutingTable? routingTable = null)
 {
-    private readonly List<IDriver> _drivers = new();
+    private readonly object _gate = new();
+    private volatile IDriver[] _drivers = [];
+    private volatile Dictionary<IDriver, DeviceIoWorker> _workers = new();
+    private volatile Dictionary<IDriver, LocalIoStatistics> _local = new();
+    private volatile Task? _flush;
+    private volatile bool _stopping;
+    public int IoTimeoutMs { get; set; } = 1000;
+    public TagRoutingTable RoutingTable { get; } = routingTable ?? new TagRoutingTable();
+    public IReadOnlyList<IDriver> Drivers => _drivers;
+    public bool IoStopped => _workers.Values.All(w => w.Completion.IsCompleted) && _flush?.IsCompleted != false;
 
-    public DriverManager(TagRoutingTable? routingTable = null)
+    // Dispose RuntimeHost có thể xảy ra giữa một lần xả quá hạn. Giữ khóa
+    // ghi cho đến khi worker cuối cùng đã đóng client, kể cả khi ACK bị lỗi.
+    internal async Task ReleaseAfterIoStoppedAsync(OutputOwnership owner)
     {
-        RoutingTable = routingTable ?? new TagRoutingTable();
+        var pending = _workers.Values.Select(w => w.Completion).ToList();
+        if (_flush is { } flush) pending.Add(flush);
+        try { await Task.WhenAll(pending).ConfigureAwait(false); }
+        catch (Exception) { /* StopOutputsAsync đã báo lỗi. Chỉ chờ toàn bộ worker kết thúc. */ }
+        finally { owner.Dispose(); }
     }
-
-    public TagRoutingTable RoutingTable { get; }
-
-    public IReadOnlyList<IDriver> Drivers => _drivers.AsReadOnly();
 
     public void RegisterDriver(IDriver driver)
     {
         ArgumentNullException.ThrowIfNull(driver);
-        _drivers.Add(driver);
+        _drivers = [.. _drivers, driver];
     }
 
-    /// <summary>Gỡ hết driver — dùng khi deploy nạp cấu hình thiết bị mới.</summary>
-    public void ClearDrivers() => _drivers.Clear();
+    public void ClearDrivers()
+    {
+        if (!IoStopped) throw new InvalidOperationException("Driver vẫn còn trao đổi I/O.");
+        _drivers = [];
+        _workers = new();
+        _local = new();
+        _flush = null;
+    }
 
     public async Task ConnectAllAsync(CancellationToken cancellationToken = default)
     {
+        if (!IoStopped) throw new InvalidOperationException("Chờ worker I/O dừng trước khi kết nối lại.");
+        _stopping = false;
+        _flush = null;
+        _workers = new();
+        _local = _drivers.Where(d => d is not IHardwareDriver).ToDictionary(d => d, _ => new LocalIoStatistics());
         foreach (var driver in _drivers)
         {
-            await driver.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (driver is IHardwareDriver) continue;
+            if (driver.State != ConnectionState.Connected)
+                await driver.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            if (driver.State != ConnectionState.Connected)
+                throw new IOException($"Không thể kết nối '{driver.DriverId}' · {driver.LastError}");
+        }
+
+        _workers = _drivers.OfType<IHardwareDriver>()
+            .ToDictionary(d => (IDriver)d, d => new DeviceIoWorker(d, RoutesFor(d), IoTimeoutMs));
+        try
+        {
+            await Task.WhenAll(_workers.Values.Select(w => w.StartAsync(cancellationToken))).ConfigureAwait(false);
+        }
+        catch
+        {
+            foreach (var worker in _workers.Values) worker.RequestStop();
+            throw;
         }
     }
 
-    /// <summary>
-    /// Mỗi driver chỉ nhận <b>phần route của chính nó</b> — không thấy tag của driver khác (B-5).
-    /// </summary>
     public async Task ReadInputsAsync(IMemoryImage memoryImage, CancellationToken cancellationToken = default)
     {
         foreach (var driver in _drivers)
         {
-            await driver.ReadInputsAsync(memoryImage, RoutesFor(driver), cancellationToken).ConfigureAwait(false);
+            if (_stopping) return;
+            if (_workers.TryGetValue(driver, out var worker)) worker.ReadInputs(memoryImage);
+            else
+            {
+                long start = Stopwatch.GetTimestamp();
+                await driver.ReadInputsAsync(memoryImage, RoutesFor(driver), cancellationToken).ConfigureAwait(false);
+                if (_local.TryGetValue(driver, out var local)) local.Publish(start);
+            }
         }
     }
 
@@ -51,31 +92,107 @@ public class DriverManager
     {
         foreach (var driver in _drivers)
         {
-            await driver.WriteOutputsAsync(memoryImage, RoutesFor(driver), cancellationToken).ConfigureAwait(false);
+            if (_stopping) return;
+            if (_workers.TryGetValue(driver, out var worker)) worker.PublishOutputs(memoryImage);
+            else
+            {
+                await driver.WriteOutputsAsync(memoryImage, RoutesFor(driver), cancellationToken).ConfigureAwait(false);
+                if (_stopping)
+                    await driver.WriteOutputsAsync(new MemorySnapshot(), RoutesFor(driver), CancellationToken.None)
+                        .ConfigureAwait(false);
+            }
         }
+    }
+
+    /// <summary>Thử xả mọi thiết bị dù một thiết bị đã lỗi. Không dùng token của client.</summary>
+    public Task StopOutputsAsync()
+    {
+        lock (_gate)
+        {
+            _stopping = true;
+            _flush ??= FlushAllAsync();
+            return _flush.WaitAsync(TimeSpan.FromMilliseconds(Math.Clamp(IoTimeoutMs + 1000, 2000, 10000)));
+        }
+    }
+
+    private async Task FlushAllAsync()
+    {
+        foreach (var worker in _workers.Values) worker.RequestStop();
+        var operations = _workers.Values.Select(w => w.Completion).ToList();
+        var zeros = new MemorySnapshot();
+        foreach (var driver in _drivers)
+        {
+            if (driver is IHardwareDriver || driver.State == ConnectionState.Disconnected) continue;
+            try { operations.Add(driver.WriteOutputsAsync(zeros, RoutesFor(driver), CancellationToken.None)); }
+            catch (Exception ex) { operations.Add(Task.FromException(ex)); }
+        }
+        var all = Task.WhenAll(operations);
+        try { await all.ConfigureAwait(false); }
+        catch
+        {
+            var failures = all.Exception?.Flatten().InnerExceptions.Select(e => e.Message) ?? ["I/O bị hủy."];
+            throw new IOException(string.Join(" · ", failures));
+        }
+    }
+
+    // Chỉ gọi sau khi xả thành công. Không lẫn lỗi trao đổi với thiếu ACK gửi output về 0.
+    internal void VerifyStoppedIo()
+    {
+        var errors = _workers.Where(p => p.Value.Failure != null)
+            .Select(p => $"{p.Key.DriverId} · {p.Value.Failure!.Message}").ToArray();
+        if (errors.Length > 0)
+            throw new IOException($"Lỗi I/O khi dừng · {string.Join(" · ", errors)}");
     }
 
     public async Task DisconnectAllAsync(CancellationToken cancellationToken = default)
     {
+        if (!IoStopped) throw new InvalidOperationException("Worker I/O chưa dừng.");
         foreach (var driver in _drivers)
         {
-            try
-            {
-                await driver.DisconnectAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch
-            {
-                // Ngắt kết nối là thao tác dọn dẹp — một driver hỏng không được chặn các driver còn lại.
-            }
+            if (driver.State == ConnectionState.Disconnected) continue;
+            try { await driver.DisconnectAsync(cancellationToken).ConfigureAwait(false); }
+            catch (Exception ex) { Console.Error.WriteLine($"[disconnect] {driver.DriverId} · {ex.Message}"); }
         }
+        _workers = new();
+        _local = new();
+        _flush = null;
     }
 
     public IReadOnlyList<DeviceStateSnapshot> GetDeviceStates() =>
-        _drivers.Select(d => new DeviceStateSnapshot(d.DriverId, d.State, d.LastError)).ToList();
+        _drivers.Select(d => _workers.TryGetValue(d, out var worker) ? worker.GetState()
+            : _local.TryGetValue(d, out var local) ? local.Read(d, _stopping)
+            : new DeviceStateSnapshot(d.DriverId, d.State, d.LastError)).ToList();
 
-    private IReadOnlyList<TagRoute> RoutesFor(IDriver driver) =>
-        RoutingTable.GetRoutesForDevice(driver.DriverId);
+    // Một người ghi (luồng quét) và các trình đọc IPC. Không chạy phép tính thống kê trên luồng quét.
+    private sealed class LocalIoStatistics
+    {
+        private long _version;
+        private long _start;
+        private long _completed;
+
+        internal void Publish(long start)
+        {
+            Interlocked.Increment(ref _version);
+            _start = start;
+            _completed = Stopwatch.GetTimestamp();
+            Interlocked.Increment(ref _version);
+        }
+
+        internal DeviceStateSnapshot Read(IDriver driver, bool stopping)
+        {
+            long first = Volatile.Read(ref _version);
+            long start = Volatile.Read(ref _start);
+            long completed = Volatile.Read(ref _completed);
+            if (first == 0 || (first & 1) != 0 || first != Volatile.Read(ref _version))
+                return new(driver.DriverId, driver.State, driver.LastError, Exchanges: first / 2);
+            return new(driver.DriverId, driver.State, driver.LastError,
+                stopping ? null : Stopwatch.GetElapsedTime(completed).TotalMilliseconds, first / 2,
+                Stopwatch.GetElapsedTime(start, completed).TotalMilliseconds);
+        }
+    }
+
+    private IReadOnlyList<TagRoute> RoutesFor(IDriver driver) => RoutingTable.GetRoutesForDevice(driver.DriverId);
 }
 
-/// <summary>Trạng thái một thiết bị tại một thời điểm — Studio hiển thị ở Device view (phase-09).</summary>
-public record DeviceStateSnapshot(string DriverId, ConnectionState State, string? LastError);
+public record DeviceStateSnapshot(string DriverId, ConnectionState State, string? LastError,
+    double? AgeMs = null, long Exchanges = 0, double? DurationMs = null);

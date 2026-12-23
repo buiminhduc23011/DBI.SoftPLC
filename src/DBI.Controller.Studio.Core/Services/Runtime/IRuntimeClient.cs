@@ -45,15 +45,28 @@ public interface IRuntimeClient : IAsyncDisposable
         IEnumerable<DeviceSpec> devices,
         CancellationToken cancellationToken = default);
 
-    Task StartAsync(CancellationToken cancellationToken = default);
+    Task<DeployResult> DeployProjectAsync(DeployRequest request, CancellationToken ct = default, CommandTarget? target = null);
+    Task ShutdownAsync(CancellationToken ct = default, CommandTarget? target = null);
+    Task RollbackAsync(CancellationToken ct = default, CommandTarget? target = null);
+    Task<RuntimeDiagnostics> GetDiagnosticsAsync(CommandTarget target, CancellationToken ct = default);
+    Task<DeploymentInfo> GetDeploymentInfoAsync(CommandTarget target, CancellationToken ct = default);
+    Task<TraceCapture> StartTraceAsync(TraceSettings settings, CancellationToken ct = default);
+    Task<TraceCapture> ReadTraceAsync(Guid traceId, bool stop = false, CancellationToken ct = default);
+    Task<CycleBatch> GetCyclesAsync(CycleRequest request, CancellationToken ct = default);
+    Task<IReadOnlyList<RuntimeEvent>> GetEventsAsync(CancellationToken ct = default);
+    Task<WriteTagResponse> SetSimulationInputAsync(string tagName, object value, CancellationToken ct = default);
+
+    Task StartAsync(CancellationToken cancellationToken = default, CommandTarget? target = null);
     Task StopAsync(CancellationToken cancellationToken = default);
-    Task ResetAsync(CancellationToken cancellationToken = default);
+    Task ResetAsync(CancellationToken cancellationToken = default, CommandTarget? target = null);
 
     Task SubscribeTagsAsync(IEnumerable<string> tagNames, CancellationToken cancellationToken = default);
     Task UnsubscribeTagsAsync(IEnumerable<string> tagNames, CancellationToken cancellationToken = default);
 
     /// <summary>phase-11.</summary>
     Task<bool> ForceTagAsync(string tagName, object value, bool enable, CancellationToken cancellationToken = default);
+
+    Task ReleaseAllForcesAsync(IReadOnlyList<ForceInfo> expected, CancellationToken ct = default);
 
     Task<IReadOnlyList<ForceInfo>> GetForcesAsync(CancellationToken cancellationToken = default);
 

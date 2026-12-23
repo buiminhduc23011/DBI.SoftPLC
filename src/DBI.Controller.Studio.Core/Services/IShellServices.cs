@@ -33,6 +33,15 @@ public interface IUserPrompt
 {
     /// <summary>Chọn tệp <c>.dbiproj</c> để mở. <c>null</c> nghĩa là người dùng huỷ.</summary>
     string? AskProjectToOpen();
+    string? AskSourceArchivePath(string suggestedName) => null;
+    string? AskSourceArchiveToOpen() => null;
+    string? AskRestoreParent() => null;
+    string? AskPackagePath(string projectName) => null;
+    string? AskDiagnosticsPath(string suggestedName) => null;
+    string? AskCsvPath(string suggestedName) => null;
+    string? AskTagCsvToOpen() => null;
+    bool ConfirmTagImport(TagImportPreview preview) => false;
+    bool ReviewDeployment(ViewModels.DeploymentReviewViewModel review);
 
     /// <summary>Chọn nơi tạo project mới. <c>null</c> nghĩa là người dùng huỷ.</summary>
     NewProjectRequest? AskNewProjectLocation();

@@ -60,21 +60,29 @@ internal sealed class IpcFixture : IAsyncDisposable
     public RuntimeHost Host { get; }
     public IpcServer Server { get; }
 
-    public async Task<NamedPipeTransport> ConnectClientAsync()
+    public async Task<NamedPipeTransport> ConnectClientAsync(bool handshake = true)
     {
         var client = new NamedPipeTransport(PipeName);
         await client.ConnectAsync(_cts.Token);
+        if (handshake)
+        {
+            var hello = await client.SendAsync(Request(CommandType.Handshake, new HandshakeRequest("test", ProtocolConstants.ProtocolVersion)));
+            Assert.True(hello.Ok, hello.Error);
+        }
         return client;
     }
+
+    public IpcRequest Targeted(CommandType type, object? payload = null) =>
+        Request(type, payload) with { Target = CommandTarget.From(Host.GetStatus()) };
 
     public static IpcRequest Request(CommandType type, object? payload = null) =>
         new(Guid.NewGuid().ToString("N"), type, payload is null ? null : ProtocolJson.Serialize(payload));
 
     public async ValueTask DisposeAsync()
     {
-        _cts.Cancel();
+        await _cts.CancelAsync();
 
-        try { await _serverLoop; }
+        try { await _serverLoop.WaitAsync(TimeSpan.FromSeconds(10)); }
         catch (OperationCanceledException) { }
 
         await Server.DisposeAsync();
@@ -129,7 +137,7 @@ public class IpcServerTests
         await using var fixture = new IpcFixture();
         await using var client = await fixture.ConnectClientAsync();
 
-        var deployResponse = await client.SendAsync(IpcFixture.Request(
+        var deployResponse = await client.SendAsync(fixture.Targeted(
             CommandType.Deploy, SampleAssembly.Deploy()));
 
         Assert.True(deployResponse.Ok, deployResponse.Error);
@@ -141,12 +149,45 @@ public class IpcServerTests
     }
 
     [Fact]
+    public async Task Control_RejectsMissingOrStaleConfirmationAfterAnExternalRun_ButAllowsStop()
+    {
+        await using var fixture = new IpcFixture();
+        await using var client = await fixture.ConnectClientAsync();
+        var program = SampleAssembly.Deploy() with { StartAfterDeploy = false };
+        Assert.True((await client.SendAsync(fixture.Targeted(CommandType.Deploy, program))).Ok);
+        CommandType[] guarded = [CommandType.Start, CommandType.Deploy, CommandType.Rollback,
+            CommandType.Reset, CommandType.Shutdown];
+        var confirmed = CommandTarget.From(fixture.Host.GetStatus());
+        foreach (var type in guarded)
+            Assert.False((await client.SendAsync(IpcFixture.Request(type, type == CommandType.Deploy ? program : null))).Ok);
+
+        await fixture.Host.StartAsync();
+        var stale = fixture.Targeted(CommandType.Deploy, program) with { Target = confirmed };
+        Assert.False((await client.SendAsync(stale)).Ok);
+        Assert.Equal(RuntimeState.Running, fixture.Host.State);
+        var stop = IpcFixture.Request(CommandType.Stop) with { Target = confirmed };
+        Assert.True((await client.SendAsync(stop)).Ok);
+        var stopped = fixture.Host.GetStatus();
+        Assert.Equal(confirmed.State, stopped.State);
+        Assert.Equal(confirmed.Revision, stopped.Revision);
+        Assert.NotEqual(confirmed.RunId, stopped.RunId);
+        foreach (var type in guarded)
+        {
+            var request = IpcFixture.Request(type, type == CommandType.Deploy ? program : null) with { Target = confirmed };
+            var response = await client.SendAsync(request);
+            Assert.False(response.Ok);
+            Assert.Contains("đã thay đổi", response.Error);
+        }
+        Assert.True((await client.SendAsync(fixture.Targeted(CommandType.Start))).Ok);
+    }
+
+    [Fact]
     public async Task Deploy_HotReload_TraVeErrorCodeQuaIpc()
     {
         await using var fixture = new IpcFixture();
         await using var client = await fixture.ConnectClientAsync();
 
-        var response = await client.SendAsync(IpcFixture.Request(
+        var response = await client.SendAsync(fixture.Targeted(
             CommandType.Deploy, SampleAssembly.Deploy(SwapMode.HotReload)));
 
         Assert.False(response.Ok);
@@ -159,13 +200,13 @@ public class IpcServerTests
         await using var fixture = new IpcFixture();
         await using var client = await fixture.ConnectClientAsync();
 
-        await client.SendAsync(IpcFixture.Request(CommandType.Deploy, SampleAssembly.Deploy()));
+        await client.SendAsync(fixture.Targeted(CommandType.Deploy, SampleAssembly.Deploy()));
 
         var stopped = await client.SendAsync(IpcFixture.Request(CommandType.Stop));
         Assert.Equal(RuntimeState.Stopped,
             ProtocolJson.Deserialize<StatusResponse>(stopped.PayloadJson)!.State);
 
-        var started = await client.SendAsync(IpcFixture.Request(CommandType.Start));
+        var started = await client.SendAsync(fixture.Targeted(CommandType.Start));
         Assert.Equal(RuntimeState.Running,
             ProtocolJson.Deserialize<StatusResponse>(started.PayloadJson)!.State);
     }
@@ -176,7 +217,7 @@ public class IpcServerTests
         await using var fixture = new IpcFixture();
         await using var client = await fixture.ConnectClientAsync();
 
-        await client.SendAsync(IpcFixture.Request(CommandType.Deploy, SampleAssembly.Deploy()));
+        await client.SendAsync(fixture.Targeted(CommandType.Deploy, SampleAssembly.Deploy()));
 
         var response = await client.SendAsync(IpcFixture.Request(CommandType.GetDeviceStates));
         var devices = ProtocolJson.Deserialize<DeviceStatesResponse>(response.PayloadJson);
@@ -212,14 +253,38 @@ public class IpcServerTests
     // ── SubscribeTags ────────────────────────────────────────────────────────────
 
     [Fact]
+    public async Task InvalidSubscriptionsAreRejectedWithoutDisruptingExistingWatches()
+    {
+        await using var fixture = new IpcFixture();
+        await using var client = await fixture.ConnectClientAsync();
+        Assert.True((await client.SendAsync(fixture.Targeted(CommandType.Deploy, SampleAssembly.Deploy()))).Ok);
+        async Task<bool> SubscribeAsync(params string[] tags) => (await client.SendAsync(
+            IpcFixture.Request(CommandType.SubscribeTags, new SubscribeTagsRequest([.. tags])))).Ok;
+        Assert.True(await SubscribeAsync("ConveyorRun"));
+        Assert.False(await SubscribeAsync(new string('A', 129)));
+        Assert.False(await SubscribeAsync("StartButton", "Invalid\0"));
+        Assert.False(await SubscribeAsync(Enumerable.Range(0, DeviceRules.MaxTags).Select(i => $"S{i}").ToArray()));
+        var initial = await CollectPushesAsync(client, ProtocolConstants.TagChannel, count: 1);
+        Assert.Equal("ConveyorRun", Assert.Single(initial).TagName);
+        Assert.True(await SubscribeAsync("conveyorrun"));
+        var refreshed = await CollectPushesAsync(client, ProtocolConstants.TagChannel, count: 1);
+        Assert.Equal("false", Assert.Single(refreshed).ValueJson);
+    }
+
+    [Fact]
     public async Task SubscribeTags_ChiDayTagDaDangKy()
     {
         await using var fixture = new IpcFixture();
         await using var client = await fixture.ConnectClientAsync();
 
-        await client.SendAsync(IpcFixture.Request(CommandType.Deploy, SampleAssembly.Deploy()));
+        await client.SendAsync(fixture.Targeted(CommandType.Deploy, SampleAssembly.Deploy()));
         await client.SendAsync(IpcFixture.Request(
             CommandType.SubscribeTags, new SubscribeTagsRequest(new List<string> { "ConveyorRun" })));
+
+        // Ảnh ban đầu có giá trị false ngay khi chưa có tín hiệu. Chờ nó trước khi đổi input,
+        // để test không phụ thuộc thứ tự chạy của vòng push và chu kỳ quét.
+        var initial = await CollectPushesAsync(client, ProtocolConstants.TagChannel, count: 1);
+        Assert.Equal("false", Assert.Single(initial).ValueJson);
 
         var simulation = (Driver.Simulation.SimulationDriver)fixture.Host.Drivers.Drivers.Single();
         simulation.SetInputBool("StartButton", true);
@@ -236,7 +301,7 @@ public class IpcServerTests
         await using var fixture = new IpcFixture(pushIntervalMs: 20);
         await using var client = await fixture.ConnectClientAsync();
 
-        await client.SendAsync(IpcFixture.Request(CommandType.Deploy, SampleAssembly.Deploy()));
+        await client.SendAsync(fixture.Targeted(CommandType.Deploy, SampleAssembly.Deploy()));
 
         // Cho tag có giá trị trước đã — tag chưa lần nào được ghi thì chưa tồn tại trong snapshot.
         var simulation = (Driver.Simulation.SimulationDriver)fixture.Host.Drivers.Drivers.Single();
@@ -266,7 +331,7 @@ public class IpcServerTests
 
         await first.SendAsync(IpcFixture.Request(CommandType.GetStatus));
 
-        await using var second = await fixture.ConnectClientAsync();
+        await using var second = await fixture.ConnectClientAsync(handshake: false);
 
         string? refusal = null;
         second.Disconnected += (_, reason) => refusal = reason;
@@ -291,7 +356,7 @@ public class IpcServerTests
         await using var fixture = new IpcFixture();
 
         var client = await fixture.ConnectClientAsync();
-        await client.SendAsync(IpcFixture.Request(CommandType.Deploy, SampleAssembly.Deploy()));
+        await client.SendAsync(fixture.Targeted(CommandType.Deploy, SampleAssembly.Deploy()));
 
         long cyclesBefore = fixture.Host.Metrics.CycleCount;
 
@@ -337,7 +402,7 @@ public class IpcServerTests
             }
         });
 
-        await client.SendAsync(IpcFixture.Request(CommandType.Deploy, new DeployRequest(
+        await client.SendAsync(fixture.Targeted(CommandType.Deploy, new DeployRequest(
             SampleAssembly.Bytes,
             SampleAssembly.ConveyorRoutes("BAD"),
             new List<DeviceSpec> { new("BAD", "Faulting", new Dictionary<string, string>()) })));
@@ -362,14 +427,14 @@ public class IpcServerTests
         await using var fixture = new IpcFixture(factory);
         await using var client = await fixture.ConnectClientAsync();
 
-        await client.SendAsync(IpcFixture.Request(CommandType.Deploy, new DeployRequest(
+        await client.SendAsync(fixture.Targeted(CommandType.Deploy, new DeployRequest(
             SampleAssembly.Bytes,
             SampleAssembly.ConveyorRoutes("BAD"),
             new List<DeviceSpec> { new("BAD", "Faulting", new Dictionary<string, string>()) })));
 
         await WaitUntilAsync(() => fixture.Host.State == RuntimeState.Faulted, Timeout);
 
-        var reset = await client.SendAsync(IpcFixture.Request(CommandType.Reset));
+        var reset = await client.SendAsync(fixture.Targeted(CommandType.Reset));
         var status = ProtocolJson.Deserialize<StatusResponse>(reset.PayloadJson)!;
 
         Assert.Equal(RuntimeState.Stopped, status.State);

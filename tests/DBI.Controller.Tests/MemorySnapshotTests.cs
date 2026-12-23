@@ -214,4 +214,36 @@ public class MemorySnapshotTests
         Assert.True(mem.GetBool("startbutton"));
         Assert.True(mem.GetBool("STARTBUTTON"));
     }
+
+    [Fact]
+    public void PublishedSelection_CopiesOnlyWatchedTagsWithLatchedValuesAndForceMarkers()
+    {
+        var memory = new MemorySnapshot();
+        memory.SetRawInput("Input", true);
+        memory.SetRawInput("Sensor", 77);
+        memory.SetRawInput("Reading", 22.5f);
+        memory.SwapInputBuffers();
+        memory.SetBool("Gate", false);
+        memory.SetFloat("Speed", 40.25f);
+        memory.SetInt("Batch", 18);
+        memory.SetInt("Unused", 999);
+        memory.SwapOutputBuffers();
+        memory.SetInt("Batch", 19);
+        memory.SetForce("Gate", true);
+        memory.SetForce("Unused", 7);
+        var forced = new HashSet<string>();
+        var values = memory.SnapshotPublished(["input", "Sensor", "Reading", "Gate", "Speed", "Batch", "Missing"], forced);
+        Assert.Equal(6, values.Count);
+        Assert.Equal("Gate", Assert.Single(forced));
+        Assert.Equal(18, values["BATCH"]);
+        Assert.Equal(true, values["Gate"]);
+        Assert.Equal(22.5f, values["Reading"]);
+        Assert.Equal(77, values["Sensor"]);
+        Assert.Equal(true, values["Input"]);
+        Assert.Equal(40.25f, values["Speed"]);
+        Assert.DoesNotContain("Unused", values.Keys);
+        Assert.DoesNotContain("Missing", values.Keys);
+        var all = memory.SnapshotPublished();
+        foreach (var (name, value) in values) Assert.Equal(all[name], value);
+    }
 }

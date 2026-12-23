@@ -1,17 +1,20 @@
 <Project>
   <PropertyGroup>
     <!--
-      Mặc định cho toàn solution. Mọi project đều là net10.0 trừ DBI.Controller.Studio
-      (net10.0-windows vì dùng WPF). Trước đây khai net8.0 ở đây nhưng từng project lại đè
-      thành net10.0 — tài liệu nói một đằng, code chạy một nẻo.
+      Mặc định net10.0. Studio, Panel và các bài kiểm thử WPF dùng net10.0-windows.
     -->
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <Authors>DBI Automation Team</Authors>
-    <Company>DBI SoftPLC</Company>
-    <Product>DBI.Controller</Product>
+    <Company>DBI</Company>
+    <Product>DBI.SoftPLC</Product>
+    <Version>1.0.1</Version>
+    <!-- Bản vá giao diện giữ danh tính assembly của hợp đồng trong DLL chương trình đã bàn giao. -->
+    <AssemblyVersion Condition="'$(MSBuildProjectName)' == 'DBI.Controller.Core'">1.0.0.0</AssemblyVersion>
+    <Deterministic>true</Deterministic>
+    <DbiDriverLibs>$(MSBuildThisFileDirectory)libs</DbiDriverLibs>
   </PropertyGroup>
 
   <!--

@@ -1,3 +1,4 @@
+using DBI.Controller.Protocol;
 using System.Text.Json;
 using DBI.Controller.Studio.Core.Models;
 
@@ -25,7 +26,7 @@ public record ProjectLoadResult(DbiProject? Project, IReadOnlyList<ValidationIss
 /// └── .dbistudio/           ← layout AvalonDock, không commit
 /// </code>
 /// </remarks>
-public class ProjectService
+public partial class ProjectService
 {
     public const string ProjectFileExtension = ".dbiproj";
     public const string BlocksFolder = "Blocks";
@@ -35,11 +36,46 @@ public class ProjectService
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
+        AllowDuplicateProperties = false,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
         // Không escape ký tự Unicode — comment tiếng Việt phải đọc được trong Git diff.
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
     private readonly RecentProjectsService _recent;
+    private string? _diskJson;
+    internal const int MaxProjectBytes = 16 * 1024 * 1024;
+    internal const int MaxSourceBytes = 4 * 1024 * 1024;
+
+    public bool HasExternalChanges => Current is { } project &&
+        (_diskJson == null || !File.Exists(project.ProjectFilePath) ||
+         new FileInfo(project.ProjectFilePath).LinkTarget != null ||
+         new FileInfo(project.ProjectFilePath).Length > MaxProjectBytes ||
+         File.ReadAllText(project.ProjectFilePath) != _diskJson);
+
+    public void RequireUnchangedProject()
+    {
+        if (HasExternalChanges)
+            throw new IOException("Tệp .dbiproj đã thay đổi bên ngoài Studio. Hãy giữ lại phần đang sửa rồi mở lại dự án.");
+    }
+
+    internal static string Snapshot(DbiProject project)
+    {
+        string json = JsonSerializer.Serialize(project, JsonOptions);
+        if (System.Text.Encoding.UTF8.GetByteCount(json) > MaxProjectBytes)
+            throw new IOException("Tệp dự án vượt quá 16 MiB.");
+        return json;
+    }
+
+    internal static DbiProject FromSnapshot(string json) =>
+        JsonSerializer.Deserialize<DbiProject>(json, JsonOptions) ?? throw new InvalidDataException("Thiếu dữ liệu dự án.");
+
+    internal void CheckDirty()
+    {
+        if (Current != null && _diskJson != null)
+            Current.IsDirty = JsonSerializer.Serialize(Current, JsonOptions) !=
+                JsonSerializer.Serialize(JsonSerializer.Deserialize<DbiProject>(_diskJson, JsonOptions), JsonOptions);
+    }
 
     public ProjectService(RecentProjectsService? recentProjects = null)
     {
@@ -65,14 +101,22 @@ public class ProjectService
         if (string.IsNullOrWhiteSpace(name))
             return ProjectLoadResult.Failed("Tên project không được để trống.");
 
-        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        if (name.Length > 120 || name != name.Trim() || name.EndsWith('.') || IsReservedFile(name) ||
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return ProjectLoadResult.Failed($"Tên project '{name}' chứa ký tự không dùng được cho tên tệp.");
 
+        directory = Path.GetFullPath(directory);
         string projectPath = Path.Combine(directory, name + ProjectFileExtension);
+        if (File.Exists(Path.Combine(directory, BlocksFolder, "Main.cs")))
+            return ProjectLoadResult.Failed("Thư mục đã có Blocks/Main.cs. Hãy chọn thư mục khác.");
 
         if (File.Exists(projectPath))
             return ProjectLoadResult.Failed($"Đã có project tại '{projectPath}'.");
 
+        if (new FileInfo(projectPath).LinkTarget != null ||
+            new[] { BlocksFolder, GeneratedFolder, StudioFolder }.Any(folder =>
+                new DirectoryInfo(Path.Combine(directory, folder)).LinkTarget != null))
+            return ProjectLoadResult.Failed("Không tạo dự án trong thư mục con liên kết.");
         Directory.CreateDirectory(Path.Combine(directory, BlocksFolder));
         Directory.CreateDirectory(Path.Combine(directory, GeneratedFolder));
 
@@ -93,13 +137,13 @@ public class ProjectService
             TagTables = { new TagTable() }
         };
 
-        File.WriteAllText(Path.Combine(directory, BlocksFolder, "Main.cs"), BlockTemplates.Main());
+        Protocol.AtomicFile.WriteText(Path.Combine(directory, BlocksFolder, "Main.cs"), BlockTemplates.Main(), overwrite: false);
 
         string gitIgnorePath = Path.Combine(directory, ".gitignore");
         if (!File.Exists(gitIgnorePath))
-            File.WriteAllText(gitIgnorePath, BlockTemplates.GitIgnore);
+            Protocol.AtomicFile.WriteText(gitIgnorePath, BlockTemplates.GitIgnore, overwrite: false);
 
-        WriteProjectFile(project);
+        WriteProjectFile(project, create: true);
 
         SetCurrent(project);
         _recent.Add(projectPath);
@@ -109,15 +153,26 @@ public class ProjectService
 
     // ── Open ─────────────────────────────────────────────────────────────────────
 
-    public ProjectLoadResult Open(string projectFilePath)
+    public ProjectLoadResult Open(string projectFilePath, bool remember = true)
     {
         if (!File.Exists(projectFilePath))
             return ProjectLoadResult.Failed($"Không tìm thấy tệp project: '{projectFilePath}'.");
 
+        var file = new FileInfo(projectFilePath);
+        if (file.Length > MaxProjectBytes || file.LinkTarget != null ||
+            !file.Extension.Equals(ProjectFileExtension, StringComparison.OrdinalIgnoreCase))
+            return ProjectLoadResult.Failed("Tệp dự án phải là .dbiproj không liên kết và không quá 16 MiB.");
+        string json = File.ReadAllText(file.FullName);
         DbiProject? project;
         try
         {
-            project = JsonSerializer.Deserialize<DbiProject>(File.ReadAllText(projectFilePath), JsonOptions);
+            // DBI.Studio HMI có cùng phần mở rộng .dbiproj. Không nhận nhầm rồi ghi mất màn hình.
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("schemaVersion", out _) ||
+                !root.TryGetProperty("blocks", out _) || !root.TryGetProperty("name", out _))
+                return ProjectLoadResult.Failed("Đây không phải dự án DBI.SoftPLC. Kiểm tra định dạng .dbiproj và các khối C#.");
+            project = JsonSerializer.Deserialize<DbiProject>(json, JsonOptions);
         }
         catch (JsonException ex)
         {
@@ -133,13 +188,33 @@ public class ProjectService
 
         project.ProjectFilePath = Path.GetFullPath(projectFilePath);
         project.IsDirty = false;
+        if (project.Runtime?.Host is null || project.Runtime.PipeName is null || project.Runtime.TransportType is null || project.Blocks is null || project.TagTables is null ||
+            project.Devices is null || project.WatchTables is null || project.Name is null ||
+            project.Devices.Any(d => d?.Settings is null || d.Name is null || d.DriverType is null ||
+                d.Settings.Any(x => string.IsNullOrWhiteSpace(x.Key) || x.Value is null) ||
+                d.Settings.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != d.Settings.Count) ||
+            project.TagTables.Any(t => t?.Name == null || t.Tags is null ||
+                t.Tags.Any(tag => tag?.Name is null || tag.Device is null || tag.Address is null ||
+                    !Enum.IsDefined(tag.DataType) || !Enum.IsDefined(tag.Direction))) ||
+            project.WatchTables.Any(t => t?.Name == null || t.TagNames is null || t.TagNames.Any(string.IsNullOrWhiteSpace)) ||
+            project.Blocks.Any(b => b?.Name is null || !Enum.IsDefined(b.Kind) ||
+                !TryResolveBlock(project, b.FileName, out var path) || File.Exists(path) && new FileInfo(path).Length > MaxSourceBytes))
+            return ProjectLoadResult.Failed("Cấu trúc dự án không hợp lệ. Kiểm tra danh sách thiết bị, tag và tệp Blocks/*.cs.");
+        foreach (var device in project.Devices)
+            device.Settings = new(device.Settings, StringComparer.OrdinalIgnoreCase);
+        foreach (var name in new[] { BlocksFolder, GeneratedFolder, StudioFolder })
+        {
+            var output = new DirectoryInfo(Path.Combine(project.ProjectDirectory, name));
+            if (output.LinkTarget is not null) return ProjectLoadResult.Failed($"Thư mục '{name}' không được là liên kết.");
+        }
 
         var issues = new List<ValidationIssue>();
         issues.AddRange(CheckBlockFiles(project));
         issues.AddRange(ProjectValidator.Validate(project));
 
+        _diskJson = json;
         SetCurrent(project);
-        _recent.Add(project.ProjectFilePath);
+        if (remember) _recent.Add(project.ProjectFilePath);
 
         return new ProjectLoadResult(project, issues);
     }
@@ -174,12 +249,25 @@ public class ProjectService
         if (string.IsNullOrWhiteSpace(version)) return false;
 
         string head = version.Split('.')[0];
-        return int.TryParse(head, out major);
+        return int.TryParse(head, out major) && major >= 0;
     }
 
     /// <summary>
     /// Đối chiếu khối khai trong <c>.dbiproj</c> với file <c>.cs</c> thật trên đĩa — hai chiều.
     /// </summary>
+    internal static bool TryResolveBlock(DbiProject project, string? relative, out string path)
+    {
+        path = "";
+        if (string.IsNullOrWhiteSpace(relative)) return false;
+        var parts = relative.Replace('\\', '/').Split('/');
+        if (parts.Length != 2 || !parts[0].Equals(BlocksFolder, StringComparison.OrdinalIgnoreCase)
+            || IsReservedFile(parts[1]) || parts[1].Length <= 3 || !parts[1].EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+            || parts[1].IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        var blocks = new DirectoryInfo(Path.Combine(project.ProjectDirectory, BlocksFolder));
+        path = Path.Combine(blocks.FullName, parts[1]);
+        return blocks.LinkTarget is null && new FileInfo(path).LinkTarget is null;
+    }
+
     private static List<ValidationIssue> CheckBlockFiles(DbiProject project)
     {
         var issues = new List<ValidationIssue>();
@@ -243,6 +331,11 @@ public class ProjectService
 
         string oldRoot = Current.ProjectDirectory;
 
+        if (!Path.GetExtension(newProjectFilePath).Equals(ProjectFileExtension, StringComparison.OrdinalIgnoreCase)
+            || File.Exists(newProjectFilePath) || File.Exists(Path.Combine(newRoot, ".gitignore"))
+            || new[] { BlocksFolder, GeneratedFolder }.Any(folder => Directory.Exists(Path.Combine(newRoot, folder))))
+            throw new IOException("Hãy chọn một thư mục mới cho bản sao .dbiproj.");
+        RequireUnchangedProject();
         Directory.CreateDirectory(newRoot);
 
         foreach (string folder in new[] { BlocksFolder, GeneratedFolder })
@@ -252,107 +345,27 @@ public class ProjectService
 
         string gitIgnore = Path.Combine(oldRoot, ".gitignore");
         if (File.Exists(gitIgnore))
-            File.Copy(gitIgnore, Path.Combine(newRoot, ".gitignore"), overwrite: true);
+            File.Copy(gitIgnore, Path.Combine(newRoot, ".gitignore"));
 
-        Current.ProjectFilePath = Path.GetFullPath(newProjectFilePath);
-        Current.Name = Path.GetFileNameWithoutExtension(newProjectFilePath);
-
-        WriteProjectFile(Current);
+        var oldPath = Current.ProjectFilePath;
+        var oldName = Current.Name;
+        try
+        {
+            Current.ProjectFilePath = Path.GetFullPath(newProjectFilePath);
+            Current.Name = Path.GetFileNameWithoutExtension(newProjectFilePath);
+            WriteProjectFile(Current, create: true);
+        }
+        catch
+        {
+            Current.Name = oldName;
+            Current.ProjectFilePath = oldPath;
+            throw;
+        }
         Current.IsDirty = false;
         _recent.Add(Current.ProjectFilePath);
     }
 
     // ── Block operations ────────────────────────────────────────────────────────
-
-    public ProjectLoadResult AddBlock(NewBlockRequest request)
-    {
-        if (Current is null)
-            throw new InvalidOperationException("Chưa mở project nào.");
-
-        var validation = ValidateNewBlockName(Current, request.Name, request.Kind, currentBlock: null);
-        if (validation is not null)
-            return new ProjectLoadResult(null, new[] { validation });
-
-        string relativePath = $"{BlocksFolder}/{request.Name}.cs";
-        string absolutePath = Path.Combine(Current.ProjectDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar));
-
-        if (File.Exists(absolutePath))
-        {
-            return ProjectLoadResult.Failed(
-                $"Tệp '{relativePath}' đã tồn tại. Hãy chọn tên khác hoặc đổi tên tệp cũ.");
-        }
-
-        var block = new CodeBlock
-        {
-            Name = request.Name.Trim(),
-            Kind = request.Kind,
-            FileName = relativePath,
-            Comment = request.Comment.Trim()
-        };
-
-        Current.Blocks.Add(block);
-        Current.IsDirty = true;
-
-        Directory.CreateDirectory(Path.GetDirectoryName(absolutePath)!);
-        File.WriteAllText(absolutePath, BlockTemplates.For(block.Kind, block.Name));
-
-        return new ProjectLoadResult(Current, Array.Empty<ValidationIssue>());
-    }
-
-    public ProjectLoadResult RenameBlock(CodeBlock block, string newName)
-    {
-        if (Current is null)
-            throw new InvalidOperationException("Chưa mở project nào.");
-
-        ArgumentNullException.ThrowIfNull(block);
-
-        var validation = ValidateNewBlockName(Current, newName, block.Kind, block);
-        if (validation is not null)
-            return new ProjectLoadResult(null, new[] { validation });
-
-        string oldPath = Path.Combine(Current.ProjectDirectory, block.FileName.Replace('/', Path.DirectorySeparatorChar));
-        string newRelativePath = $"{BlocksFolder}/{newName.Trim()}.cs";
-        string newPath = Path.Combine(Current.ProjectDirectory, newRelativePath.Replace('/', Path.DirectorySeparatorChar));
-
-        if (!string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase) && File.Exists(newPath))
-        {
-            return ProjectLoadResult.Failed(
-                $"Tệp '{newRelativePath}' đã tồn tại. Không thể đổi tên khối thành '{newName}'.");
-        }
-
-        string oldName = block.Name;
-        block.Name = newName.Trim();
-        block.FileName = newRelativePath;
-        Current.IsDirty = true;
-
-        if (File.Exists(oldPath))
-        {
-            string text = File.ReadAllText(oldPath);
-            File.WriteAllText(oldPath, RenameClass(text, oldName, newName.Trim()));
-
-            if (!string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(newPath)!);
-                File.Move(oldPath, newPath);
-            }
-        }
-
-        return new ProjectLoadResult(Current, Array.Empty<ValidationIssue>());
-    }
-
-    public void DeleteBlock(CodeBlock block)
-    {
-        if (Current is null)
-            throw new InvalidOperationException("Chưa mở project nào.");
-
-        ArgumentNullException.ThrowIfNull(block);
-
-        string absolutePath = Path.Combine(Current.ProjectDirectory, block.FileName.Replace('/', Path.DirectorySeparatorChar));
-        if (File.Exists(absolutePath)) File.Delete(absolutePath);
-
-        Current.Blocks.Remove(block);
-        Current.IsDirty = true;
-    }
 
     public ProjectLoadResult SetMainBlock(CodeBlock block)
     {
@@ -375,7 +388,13 @@ public class ProjectService
 
         string relativePath = Path.GetRelativePath(Current.ProjectDirectory, absolutePath)
             .Replace(Path.DirectorySeparatorChar, '/');
+        if (!TryResolveBlock(Current, relativePath, out _))
+            throw new InvalidOperationException("Khối phải là tệp .cs bên trong Blocks.");
+        if (!File.Exists(absolutePath) || new FileInfo(absolutePath).Length > MaxSourceBytes)
+            throw new IOException("Tệp khối không tồn tại hoặc quá lớn.");
         string name = Path.GetFileNameWithoutExtension(absolutePath);
+        if (Current.Blocks.Any(b => string.Equals(b.Name, name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Khối đã tồn tại trong dự án.");
 
         var block = new CodeBlock
         {
@@ -526,13 +545,14 @@ public class ProjectService
 
         Directory.CreateDirectory(destination);
 
-        foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        foreach (string file in Directory.EnumerateFiles(source, "*", new EnumerationOptions
+                 { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false }))
         {
             string relative = Path.GetRelativePath(source, file);
             string target = Path.Combine(destination, relative);
 
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(file, target, overwrite: true);
+            File.Copy(file, target);
         }
     }
 
@@ -541,7 +561,7 @@ public class ProjectService
     /// nguyên tử của hệ tệp. Kill tiến trình giữa chừng thì <c>.dbiproj</c> cũ vẫn nguyên vẹn —
     /// không bao giờ để lại tệp ghi dở.
     /// </summary>
-    private static void WriteProjectFile(DbiProject project)
+    private void WriteProjectFile(DbiProject project, bool create = false)
     {
         string path = project.ProjectFilePath;
         string directory = Path.GetDirectoryName(Path.GetFullPath(path))
@@ -549,25 +569,10 @@ public class ProjectService
 
         Directory.CreateDirectory(directory);
 
-        string json = JsonSerializer.Serialize(project, JsonOptions);
-        string tempPath = Path.Combine(directory, Path.GetFileName(path) + ".tmp");
-
-        using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
-        using (var writer = new StreamWriter(stream))
-        {
-            writer.Write(json);
-            writer.Flush();
-            stream.Flush(flushToDisk: true);
-        }
-
-        if (File.Exists(path))
-        {
-            File.Replace(tempPath, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
-        }
-        else
-        {
-            File.Move(tempPath, path);
-        }
+        string json = Snapshot(project);
+        if (!create) RequireUnchangedProject();
+        if (create || _diskJson != json) Protocol.AtomicFile.WriteText(path, json, overwrite: !create);
+        _diskJson = json;
     }
 
     // ── Close ────────────────────────────────────────────────────────────────────
@@ -592,7 +597,8 @@ public class ProjectService
     {
         string candidate = name?.Trim() ?? "";
 
-        if (!ProjectValidator.IsValidCSharpIdentifier(candidate))
+        if (!ProjectValidator.IsValidCSharpIdentifier(candidate) || IsReservedFile(candidate) || candidate.Length > 120 ||
+            Microsoft.CodeAnalysis.CSharp.SyntaxFacts.GetKeywordKind(candidate) != Microsoft.CodeAnalysis.CSharp.SyntaxKind.None)
         {
             return new ValidationIssue(
                 IssueSeverity.Error,
@@ -618,20 +624,6 @@ public class ProjectService
         return null;
     }
 
-    private static string RenameClass(string text, string oldName, string newName)
-    {
-        string[] patterns =
-        {
-            $"class {oldName}",
-            $"static class {oldName}"
-        };
-
-        foreach (string pattern in patterns)
-        {
-            if (text.Contains(pattern, StringComparison.Ordinal))
-                text = text.Replace(pattern, pattern.Replace(oldName, newName, StringComparison.Ordinal), StringComparison.Ordinal);
-        }
-
-        return text;
-    }
+    internal static bool IsReservedFile(string name) =>
+        RuntimeInventory.IsReservedFile(name);
 }

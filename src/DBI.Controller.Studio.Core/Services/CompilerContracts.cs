@@ -12,7 +12,8 @@ public record CompileSourceFile(string Path, string Text);
 public record CompileRequest(
     IReadOnlyList<CompileSourceFile> Sources,
     string AssemblyName,
-    CompileOptimizationLevel Optimization);
+    CompileOptimizationLevel Optimization,
+    string? MainFile = null);
 
 public record CompileDiagnostic(
     string Id,

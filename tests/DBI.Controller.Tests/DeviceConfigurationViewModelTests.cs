@@ -16,8 +16,8 @@ public sealed class DeviceConfigurationViewModelTests
 {
     private static (ProjectService Service, DbiProject Project) NewProject()
     {
-        var service = new ProjectService();
         string root = Path.Combine(Path.GetTempPath(), "dbi-devicevm-" + Guid.NewGuid().ToString("N"));
+        var service = new ProjectService(new RecentProjectsService(root));
         service.CreateNew(root, "Machine");
         return (service, service.Current!);
     }

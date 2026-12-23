@@ -220,7 +220,7 @@ public class RuntimeHostTests
         simulation.SetInputBool("StartButton", true);
         await WaitUntilAsync(() => simulation.GetOutputBool("ConveyorRun"), TimeSpan.FromSeconds(2));
 
-        host.Stop();
+        await host.StopAsync();
 
         Assert.Equal(RuntimeState.Stopped, host.State);
         Assert.False(simulation.GetOutputBool("ConveyorRun"));
@@ -298,7 +298,7 @@ public class RuntimeHostTests
         // Đang chạy — mất điện lúc này thì manifest trên đĩa phải đã ghi Running.
         Assert.Equal(RuntimeState.Running, store.Load()!.Manifest.LastCleanState);
 
-        host.Stop();
+        await host.StopAsync();
         Assert.Equal(RuntimeState.Stopped, store.Load()!.Manifest.LastCleanState);
     }
 
@@ -310,7 +310,7 @@ public class RuntimeHostTests
 
         using (var host = new RuntimeHost(store))
         {
-            await host.DeployAsync(SampleAssembly.Deploy());
+            await host.DeployAsync(SampleAssembly.Deploy() with { Settings = new(AutoStart: true) });
         }
 
         store.UpdateLastCleanState(RuntimeState.Faulted);
@@ -327,7 +327,7 @@ public class RuntimeHostTests
 
         using (var host = new RuntimeHost(store))
         {
-            await host.DeployAsync(SampleAssembly.Deploy());
+            await host.DeployAsync(SampleAssembly.Deploy() with { Settings = new(AutoStart: true) });
         }
 
         store.UpdateLastCleanState(RuntimeState.Running);
@@ -348,7 +348,7 @@ public class RuntimeHostTests
 
         using (var host = new RuntimeHost(store, scanIntervalMs: 5))
         {
-            await host.DeployAsync(SampleAssembly.Deploy());
+            await host.DeployAsync(SampleAssembly.Deploy() with { Settings = new(AutoStart: true) });
             Assert.Equal(RuntimeState.Running, host.State);
         }
 
@@ -369,7 +369,7 @@ public class RuntimeHostTests
 
         using (var host = new RuntimeHost(store, scanIntervalMs: 5))
         {
-            await host.DeployAsync(SampleAssembly.Deploy());
+            await host.DeployAsync(SampleAssembly.Deploy() with { Settings = new(AutoStart: true) });
         }
 
         store.UpdateLastCleanState(RuntimeState.Running);
@@ -401,9 +401,9 @@ public class RuntimeHostTests
         using var host = new RuntimeHost(temp.Store, scanIntervalMs: 5);
 
         await host.DeployAsync(SampleAssembly.Deploy());
-        host.Stop();
+        await host.StopAsync();
 
-        host.Reset();
+        await host.ResetAsync();
 
         Assert.Equal(RuntimeState.Stopped, host.State);
     }

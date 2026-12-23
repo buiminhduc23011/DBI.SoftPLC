@@ -12,7 +12,7 @@ public sealed partial class GeneratedCodeViewModel : DocumentViewModelBase
     }
 
     public string AbsolutePath { get; }
-    public string BannerMessage => "Generated from the Tag Table. Edit tags in the table, not here.";
+    public string BannerMessage => "Mã sinh tự động từ bảng tag. Sửa định nghĩa trong bảng tag.";
 
     [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
     private string _text;

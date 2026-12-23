@@ -10,13 +10,59 @@ namespace DBI.Controller.Studio.Services;
 /// <summary>Hộp thoại thật của WPF cho <see cref="IUserPrompt"/>.</summary>
 public class UserPrompt : IUserPrompt
 {
-    private const string ProjectFilter = "DBI Studio Project (*.dbiproj)|*.dbiproj|All files (*.*)|*.*";
+    private const string ProjectFilter = "Dự án DBI SoftPLC (*.dbiproj)|*.dbiproj|Tất cả tệp (*.*)|*.*";
+
+    public string? AskPackagePath(string projectName) => SelectOutput("Xuất chương trình PLC",
+        $"{ControllerPackageBuilder.FileStem(projectName)}-PLC",
+        "Ứng dụng độc lập (*.zip)|*.zip|Bộ cài Windows (*.exe)|*.exe|Chương trình Runtime (*.dbiplc)|*.dbiplc");
+
+    public string? AskDiagnosticsPath(string suggestedName) => SelectOutput("Xuất báo cáo chẩn đoán Runtime",
+        suggestedName, "Báo cáo chẩn đoán (*.zip)|*.zip");
+
+    public string? AskCsvPath(string suggestedName) => SelectOutput("Xuất tệp CSV", suggestedName,
+        "CSV UTF-8 (*.csv)|*.csv");
+
+    private static string? SelectOutput(string title, string name, string filter)
+    {
+        var dialog = new SaveFileDialog { Title = title, FileName = name, Filter = filter,
+            AddExtension = true, OverwritePrompt = true, CheckPathExists = true };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
+    public string? AskTagCsvToOpen()
+    {
+        var dialog = new OpenFileDialog { Title = "Nhập bảng tag", Filter = "CSV UTF-8 (*.csv)|*.csv", CheckFileExists = true };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
+    public bool ReviewDeployment(Core.ViewModels.DeploymentReviewViewModel review) =>
+        new Views.DeploymentReviewWindow(review) { Owner = Application.Current?.MainWindow }.ShowDialog() == true;
+
+    public bool ConfirmTagImport(TagImportPreview preview) =>
+        new Views.TagImportWindow(preview) { Owner = Application.Current?.MainWindow }.ShowDialog() == true;
+
+    private const string ArchiveFilter = "Bản sao nguồn DBI.SoftPLC (*.dbisrc)|*.dbisrc";
+
+    public string? AskSourceArchivePath(string suggestedName) => SelectOutput("Sao lưu mã nguồn và cấu hình",
+        $"{ControllerPackageBuilder.FileStem(suggestedName)}-{DateTime.Now:yyyyMMdd-HHmmss}.dbisrc", ArchiveFilter);
+
+    public string? AskSourceArchiveToOpen()
+    {
+        var dialog = new OpenFileDialog { Title = "Khôi phục dự án", Filter = ArchiveFilter, CheckFileExists = true };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
+    public string? AskRestoreParent()
+    {
+        var dialog = new OpenFolderDialog { Title = "Chọn nơi tạo thư mục dự án được khôi phục" };
+        return dialog.ShowDialog() == true ? dialog.FolderName : null;
+    }
 
     public string? AskProjectToOpen()
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Open project",
+            Title = "Mở dự án",
             Filter = ProjectFilter,
             CheckFileExists = true
         };
@@ -28,7 +74,7 @@ public class UserPrompt : IUserPrompt
     {
         var dialog = new SaveFileDialog
         {
-            Title = "Create new project",
+            Title = "Tạo dự án",
             Filter = ProjectFilter,
             FileName = "MyMachine.dbiproj",
             OverwritePrompt = false
@@ -46,7 +92,7 @@ public class UserPrompt : IUserPrompt
     {
         var dialog = new SaveFileDialog
         {
-            Title = "Save project as",
+            Title = "Lưu dự án thành",
             Filter = ProjectFilter,
             FileName = suggestedName + ".dbiproj"
         };
@@ -67,7 +113,7 @@ public class UserPrompt : IUserPrompt
     }
 
     public bool Confirm(string message, string title) =>
-        MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
 
     public bool ConfirmForceSafety(string tagName, string dataTypeDescription, string valueText)
     {
@@ -165,7 +211,7 @@ internal sealed class TextPromptWindow : Window
         ok.Style = ThemeStyle("FlatButton");
         ok.Click += okHandler;
 
-        var cancel = new Button { Content = "Cancel", Width = 80, IsCancel = true };
+        var cancel = new Button { Content = "Hủy", Width = 80, IsCancel = true };
         cancel.Style = ThemeStyle("FlatButton");
 
         return new StackPanel
@@ -256,7 +302,7 @@ internal sealed class BlockPromptWindow : Window
 
     public BlockPromptWindow(bool canCreateMain)
     {
-        Title = "Add new block";
+        Title = "Thêm khối chương trình";
         Width = 460;
         Height = 360;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -267,34 +313,34 @@ internal sealed class BlockPromptWindow : Window
         {
             [BlockKind.Main] = new RadioButton
             {
-                Content = "Main — cycle entry point",
+                Content = "Main · Điểm bắt đầu vòng quét",
                 IsEnabled = canCreateMain,
                 Margin = new Thickness(0, 2, 0, 2)
             },
             [BlockKind.FunctionBlock] = new RadioButton
             {
-                Content = "Function Block — stateful",
+                Content = "Function Block · Khối có trạng thái",
                 IsChecked = true,
                 Margin = new Thickness(0, 2, 0, 2)
             },
             [BlockKind.Function] = new RadioButton
             {
-                Content = "Function — stateless",
+                Content = "Function · Hàm không lưu trạng thái",
                 Margin = new Thickness(0, 2, 0, 2)
             },
             [BlockKind.DataBlock] = new RadioButton
             {
-                Content = "Data Block — data only",
+                Content = "Data Block · Khối dữ liệu",
                 Margin = new Thickness(0, 2, 0, 2)
             }
         };
 
         var panel = new StackPanel { Margin = new Thickness(16) };
-        panel.Children.Add(new TextBlock { Text = "Name:" });
+        panel.Children.Add(new TextBlock { Text = "Tên khối" });
         panel.Children.Add(_nameBox);
-        panel.Children.Add(new TextBlock { Text = "Block type:" });
+        panel.Children.Add(new TextBlock { Text = "Loại khối" });
         foreach (var choice in _choices.Values) panel.Children.Add(choice);
-        panel.Children.Add(new TextBlock { Text = "Comment:" });
+        panel.Children.Add(new TextBlock { Text = "Ghi chú" });
         panel.Children.Add(_commentBox);
         panel.Children.Add(TextPromptWindow.CreateButtons(OnOk));
 

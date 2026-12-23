@@ -9,6 +9,13 @@ public class RisingEdge
 
     public bool Q { get; private set; }
 
+    /// <summary>Ghi nhớ mức tín hiệu hiện tại mà không tạo cạnh khi bắt đầu lượt RUN.</summary>
+    public void Reset(bool currentSignal = false)
+    {
+        _previousSignal = currentSignal;
+        Q = false;
+    }
+
     public bool Update(bool currentSignal)
     {
         Q = currentSignal && !_previousSignal;
@@ -25,6 +32,13 @@ public class FallingEdge
     private bool _previousSignal;
 
     public bool Q { get; private set; }
+
+    /// <summary>Ghi nhớ mức tín hiệu hiện tại mà không tạo cạnh khi bắt đầu lượt RUN.</summary>
+    public void Reset(bool currentSignal = false)
+    {
+        _previousSignal = currentSignal;
+        Q = false;
+    }
 
     public bool Update(bool currentSignal)
     {

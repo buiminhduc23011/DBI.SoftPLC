@@ -127,7 +127,7 @@ public sealed class TagDragDropMappingTests
     private static (WatchTableViewModel View, FakeRuntimeClient Runtime, ProjectService Projects) CreateWatchView()
     {
         string root = Path.Combine(Path.GetTempPath(), "dbi-dragdrop-" + Guid.NewGuid().ToString("N"));
-        var projects = new ProjectService();
+        var projects = new ProjectService(new RecentProjectsService(root));
         var loaded = projects.CreateNew(root, "Machine");
         var project = loaded.Project!;
         project.Devices.Add(new DeviceConfig { Name = "Sim", DriverType = "Simulation" });

@@ -37,7 +37,7 @@ public static class BlockTemplates
             // Khai báo các khối chức năng (Function Blocks), Timer, Counter dùng chung ở đây
             // private readonly Conveyor _conveyor = new();
 
-            /// <summary>Chạy đúng một lần duy nhất khi Runtime khởi động.</summary>
+            /// <summary>Chạy trước mỗi lượt RUN. Đặt lại các biến nội bộ và timer cần khởi tạo lại.</summary>
             public override void OnStart()
             {
             }
@@ -121,7 +121,7 @@ public static class BlockTemplates
     /// từng máy — không commit.
     /// </summary>
     public const string GitIgnore = """
-        # Layout cửa sổ của DBI.Studio — riêng từng máy, không commit
+        # Layout cửa sổ của DBI.SoftPLC — riêng từng máy, không commit
         .dbistudio/
 
         # Kết quả biên dịch

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -25,7 +25,10 @@
     <ProjectReference Include="..\..\src\DBI.Controller.Testing\DBI.Controller.Testing.csproj" />
     <ProjectReference Include="..\..\src\DBI.Controller.Studio.Core\DBI.Controller.Studio.Core.csproj" />
     <ProjectReference Include="..\..\Drivers\DBI.Controller.Driver.Simulation\DBI.Controller.Driver.Simulation.csproj" />
-    <!-- 4 driver phần cứng: cần cho test chốt chặn B-2 (không được ép kiểu xuống MemorySnapshot). -->
+    <!-- Types of the adapter clients appear in the generic base used by the tests. -->
+    <Reference Include="$(DbiDriverLibs)\DBI.Drivers.*.dll" Private="true" />
+    <ProjectReference Include="..\..\Drivers\DBI.Controller.Driver.Registers\DBI.Controller.Driver.Registers.csproj" />
+    <ProjectReference Include="..\..\Drivers\DBI.Controller.Driver.Siemens\DBI.Controller.Driver.Siemens.csproj" />
     <ProjectReference Include="..\..\Drivers\DBI.Controller.Driver.Modbus\DBI.Controller.Driver.Modbus.csproj" />
     <ProjectReference Include="..\..\Drivers\DBI.Controller.Driver.FactoryIO\DBI.Controller.Driver.FactoryIO.csproj" />
     <ProjectReference Include="..\..\Drivers\DBI.Controller.Driver.Delta\DBI.Controller.Driver.Delta.csproj" />
