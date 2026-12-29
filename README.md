@@ -106,4 +106,4 @@ Các tệp bàn giao nằm trong `artifacts\releases` (bản portable ghi vào `
 
 ---
 
-Phát triển bởi **DBI** · [dbivn.com](https://dbivn.com)
+<p align="center"><img src="docs/images/dbi-logo.png" alt="DBI" height="36"> <strong>DBI</strong> · <a href="https://dbivn.com">dbivn.com</a></p>
