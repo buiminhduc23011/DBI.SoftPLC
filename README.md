@@ -1,29 +1,51 @@
 # DBI.SoftPLC
 
-Bộ công cụ Windows x64 để viết chương trình điều khiển C#, chạy theo chu kỳ và quan sát I/O. **Studio** dùng WPF, **Runtime** chạy trong tiến trình riêng, **Builder** xuất chương trình bàn giao và **Panel** là giao diện vận hành của EXE đã xuất. Studio và Runtime giao tiếp qua Named Pipe cục bộ phiên bản 2 trong cùng tài khoản và cùng mức nâng quyền Windows.
+**Bộ công cụ SoftPLC trên Windows: lập trình điều khiển bằng C#, chạy chu kỳ quét thời gian thực mềm, quan sát I/O trực tiếp và đóng gói chương trình bàn giao cho máy vận hành.**
 
-> Đây là bộ điều khiển thời gian thực mềm. Windows có thể trễ chu kỳ. Chưa có chứng nhận an toàn chức năng. Bài thử mô phỏng và loopback không thay thế nghiệm thu trên thiết bị, liên động hoặc hệ thống dừng khẩn độc lập. Chỉ nạp mã và DLL đã tin cậy.
+DBI.SoftPLC gồm bốn thành phần phối hợp:
 
-## Chạy ngay ứng dụng mẫu
+- **Studio** (WPF) — IDE kỹ thuật với cây dự án, bảng tag, trình soạn C# có IntelliSense, Toolbox khối lệnh, build và nạp xuống Runtime.
+- **Runtime** — tiến trình chạy độc lập, thực thi chương trình theo chu kỳ, giao tiếp thiết bị, lưu dữ liệu và phục vụ Panel/Studio qua Named Pipe cục bộ.
+- **Builder** — xuất dự án thành gói bàn giao (ZIP, bộ cài EXE, chương trình `.dbiplc`, bộ nguồn `.dbisrc`).
+- **Panel** — giao diện vận hành gọn nhẹ cho ứng dụng đã xuất: RUN/STOP, tín hiệu, thiết bị, nhật ký.
 
-Giải nén toàn bộ `DemoProject-PLC.zip` rồi mở **DemoProject-PLC.exe** hoặc cài **DemoProject-PLC-Setup.exe**. Trên máy chưa có dữ liệu, ứng dụng mở tại STOP. Chọn RUN và dùng tab **Tín hiệu** để thử các nút mô phỏng. F11 bật toàn màn hình, Esc trở lại cửa sổ. **Đóng cửa sổ vẫn để Runtime hoạt động.** Muốn kết thúc, chọn STOP, kiểm tra đầu ra rồi chọn **Thoát Runtime**.
+## Tính năng nổi bật
 
-Panel có thể dùng đồng thời với một Studio. Nếu cùng máy, mở gói PLC trước khi kết nối Studio. Nếu Studio đã mở Runtime dùng chung trên `DBI.Demo`, STOP và thoát hẳn Runtime đó trước. Hai phiên dùng cùng pipe nhưng có thư mục lưu dữ liệu riêng.
+### Lập trình và chẩn đoán trong Studio
 
-## Thử trên máy kỹ thuật
+- Dự án `.dbiproj` gồm khối chương trình C# kế thừa `ControllerProgram` (`OnStart`, `Execute`, `OnStop`), bảng tag sinh `IO.g.cs`, IntelliSense và Roslyn compiler.
+- **Toolbox khối lệnh**: TON, TOF, TP, CTU, CTD, CTUD, R_TRIG, F_TRIG, RS, SR — sinh khai báo và lời gọi C# tự động.
+- Hiển thị tag ngay tại dòng mã, phân tích chu kỳ quét khi Build, đối chiếu bản Build với Runtime trước khi nạp (`F7`).
+- Nhập/xuất bảng tag CSV có xem trước thay đổi; sao lưu và khôi phục bộ nguồn kỹ thuật; báo cáo chẩn đoán sau sự cố.
 
-1. Mở `DBI.SoftPLC-Setup-1.0.1.exe` hoặc giải nén toàn bộ `DBI.SoftPLC-1.0.1-win-x64.zip` rồi mở `Desktop\DBI.Controller.Studio.exe`. Bản phát hành mang sẵn .NET. Giữ thư mục Runtime ngay cạnh Desktop.
-2. Chọn dự án mẫu **DemoProject** trên trang đầu. Mẫu dùng Simulation, chu kỳ 20 ms, pipe `DBI.Demo`. Không cần nối PLC thật.
-3. Build bằng **Ctrl+Shift+B**, kết nối Runtime, nhấn **F5** và kiểm tra STOP. Nhấn **F7** để [đối chiếu bản Build với Runtime](docs/STUDIO-USER-GUIDE.md#đối-chiếu-trước-khi-nạp). Chuyển RUN rồi thử `StartButton` và `SensorPart` theo [hướng dẫn Studio](docs/STUDIO-USER-GUIDE.md).
-4. Dừng Runtime, xác nhận các ngõ ra rồi thoát. Đọc [quy trình vận hành](docs/OPERATIONS.md) trước khi cấu hình thiết bị thật.
+### Runtime và mô phỏng
 
-### Lập trình và chẩn đoán
+- Chu kỳ quét cấu hình theo ms (mẫu mặc định 20 ms), hỗ trợ nhiều task; lịch sử chu kỳ, thống kê jitter, phát hiện quá hạn.
+- Chế độ **Simulation** chạy không cần PLC; Panel chỉ đổi được input Bool khi gói đang RUN; ghi/Force kỹ thuật thực hiện qua Studio.
+- **RUN / STOP** an toàn: STOP đưa ngõ ra về 0, xóa Force, giữ hoặc khôi phục RETAIN theo cấu hình; khóa bảo trì ngăn ghi từ nhiều Runtime.
+- **Đồ thị tín hiệu**, Watch table, Force I/O, báo cáo chẩn đoán và hồ sơ chạy.
+- Kiểm tra SHA-256 tệp phát hành và DLL trước khi khởi động; từ chối bộ dữ liệu hoặc DLL bị thay đổi.
 
-[Toolbox](docs/STUDIO-USER-GUIDE.md#dùng-khối-lệnh-trong-toolbox) hỗ trợ TON, TOF, TP, CTU, CTD, CTUD, R_TRIG, F_TRIG, RS và SR. Studio sinh khai báo và lời gọi C#, hiển thị tag tại dòng mã và [phân tích chu kỳ quét](docs/STUDIO-USER-GUIDE.md#kiểm-tra-mã-chu-kỳ-quét) khi Build. Nâng cấp dự án có truyền `deltaTimeMs` vào `Ton.Update` cần kiểm tra lại thời gian mô phỏng. Muốn dùng đồng hồ thực, gọi `_ton.Update(input)` trên thể hiện của timer.
+### Giao tiếp thiết bị
+
+- **Modbus TCP/RTU** (bao gồm kết nối tới Factory I/O), **Siemens S7**, **Mitsubishi FX5U** (MC Protocol), **Keyence KV-8000**, **Omron**, **Delta.PLC** và driver **Simulation**.
+- Adapter dùng chung thư viện `DBI.Drivers` (Core, Modbus, Delta.PLC, Omron, Siemens, McProtocol, Mitsubishi, Keyence); có thể đồng bộ DLL từ repo DBI.Drivers.
+
+### Đóng gói và bàn giao
+
+- Xuất ZIP portable, bộ cài Inno Setup, tệp `.dbiplc` cho Runtime tương thích và `.dbisrc` để khôi phục mã nguồn.
+- Ứng dụng mẫu **DemoProject** (băng tải mô phỏng) kèm sẵn bộ cài, ZIP chạy ngay và mã nguồn.
+- Panel hỗ trợ toàn màn hình (`F11`, `--kiosk`), tùy chọn `--no-autostart`; đóng cửa sổ vẫn để Runtime chạy nếu chưa STOP/Thoát Runtime.
+
+## Chạy nhanh ứng dụng mẫu
+
+Giải nén `DemoProject-PLC.zip` rồi mở **DemoProject-PLC.exe**, hoặc cài `DemoProject-PLC-Setup.exe`. Ứng dụng mở ở trạng thái STOP; chọn RUN và dùng tab **Tín hiệu** để thử các nút mô phỏng băng tải. Muốn kết thúc: chọn STOP, kiểm tra ngõ ra rồi chọn **Thoát Runtime**.
+
+Với Studio: mở `DBI.SoftPLC-Setup-1.0.1.exe` hoặc giải nén bản ZIP rồi chạy `Desktop\DBI.Controller.Studio.exe`, chọn dự án mẫu **DemoProject**, build bằng `Ctrl+Shift+B`, kết nối Runtime và nạp bằng `F5`.
 
 ## Build từ mã nguồn
 
-Dùng Windows x64, .NET SDK có hỗ trợ `net10.0-windows` và định dạng solution `.slnx`, PowerShell và quyền khôi phục gói NuGet. Cài Inno Setup 6 hoặc 7 nếu muốn tạo bộ cài. Có thể đặt `DBI_ISCC` trỏ đến `ISCC.exe`. Bản đã build chạy độc lập với SDK.
+Yêu cầu Windows x64, .NET SDK hỗ trợ `net10.0-windows` và solution `.slnx`, PowerShell, quyền khôi phục NuGet; Inno Setup 6/7 nếu cần tạo bộ cài (hoặc đặt `DBI_ISCC`).
 
 ```powershell
 dotnet build DBI.Controller.slnx -c Release -warnaserror -m:4
@@ -32,52 +54,34 @@ dotnet run --project tests/DBI.Controller.VisualChecks -c Release
 .\scripts\start-studio.ps1
 ```
 
-```powershell
-# Xuất SDK, Studio portable, bộ cài và các gói chạy và bản nguồn của DemoProject
-.\scripts\build-studio-installer.ps1
+Xuất đầy đủ SDK, Studio portable, bộ cài và các gói DemoProject:
 
+```powershell
+.\scripts\build-studio-installer.ps1
 # Máy không cài Inno Setup
 .\scripts\build-studio-installer.ps1 -PortableOnly
 ```
 
-`scripts\build-sdk.ps1` tạo riêng `artifacts\sdk`. Để tái sử dụng SDK đã build, thêm `-SdkDir .\artifacts\sdk` khi gọi script tạo bộ cài. Các tệp bàn giao nằm trong `artifacts\releases`. Bản `-PortableOnly` được ghi riêng vào `artifacts\portable`.
+Các tệp bàn giao nằm trong `artifacts\releases` (bản portable ghi vào `artifacts\portable`):
 
 | Tệp | Mục đích |
 | --- | --- |
 | `DBI.SoftPLC-Setup-1.0.1.exe` | Cài Studio, Runtime, Builder, mẫu và tài liệu theo người dùng |
-| `DBI.SoftPLC-1.0.1-win-x64.zip` | Giải nén và chạy trực tiếp Studio |
-| `DemoProject-PLC-Setup.exe` | Cài cửa sổ vận hành, Runtime và mẫu băng tải trên máy chạy |
-| `DemoProject-PLC.zip` | Giải nén cả gói rồi mở `DemoProject-PLC.exe` |
-| `DemoProject.dbisrc` | Mã nguồn C# và cấu hình để khôi phục lại mẫu bằng Studio hoặc Builder |
-| `DemoProject.dbiplc` | Chương trình đã biên dịch và cấu hình khởi tạo cho Runtime tương thích |
-| `SHA256SUMS.txt` | SHA-256 của từng tệp phát hành |
+| `DBI.SoftPLC-1.0.1-win-x64.zip` | Giải nén chạy trực tiếp Studio |
+| `DemoProject-PLC-Setup.exe` | Cài cửa sổ vận hành, Runtime và mẫu băng tải |
+| `DemoProject-PLC.zip` | Gói chạy ngay của ứng dụng mẫu |
+| `DemoProject.dbisrc` / `DemoProject.dbiplc` | Nguồn khôi phục và chương trình đã biên dịch |
+| `SHA256SUMS.txt` | Băm SHA-256 của từng tệp phát hành |
 
-Kiểm tra trọn gói sau khi build. Script đối chiếu bản băm, giải nén, chạy bộ cài ở chế độ thử tách biệt, mở Studio, build lại dự án và chạy ứng dụng mô phỏng trên kênh riêng. Trong thư mục thử, script còn kiểm tra việc từ chối DLL sai phiên bản, nối lại Panel, RETAIN, khóa bảo trì và đường truyền Modbus TCP tới PLC giả lập trên 127.0.0.1. Kịch bản kiểm tra xác nhận lệnh ghi 0 của hai ngõ ra sau STOP và sau khi PLC từ chối đọc cảm biến. Kịch bản còn mở một Runtime khác để kiểm tra [quyền ghi thiết bị](docs/OPERATIONS.md#quyền-ghi-thiết-bị) và xác minh dữ liệu chẩn đoán sau STOP. Báo cáo và ảnh được ghi dưới `artifacts`.
+## Tài liệu
 
-```powershell
-.\scripts\test-release.ps1 -SoakSeconds 300
-```
+- [Hướng dẫn sử dụng Studio](docs/STUDIO-USER-GUIDE.md)
+- [Vận hành trên Windows](docs/OPERATIONS.md)
+- [Nghiên cứu nền tảng điều khiển](docs/PLATFORM-RESEARCH.md)
+- [Thành phần bên thứ ba](docs/THIRD-PARTY.md)
 
-### Khai báo hàng loạt
+> **Lưu ý an toàn:** đây là bộ điều khiển thời gian thực mềm; Windows có thể trễ chu kỳ. Sản phẩm chưa có chứng nhận an toàn chức năng và không thay thế mạch bảo vệ, dừng khẩn hay liên động an toàn độc lập. Chỉ nạp mã và DLL đã tin cậy.
 
-Trong bảng tag, chọn **Xuất CSV** để lấy mẫu UTF-8. **Nhập CSV** kiểm tra địa chỉ trong toàn dự án và hiển thị thay đổi trước khi áp dụng vào bảng đang mở. Xem [hướng dẫn CSV](docs/STUDIO-USER-GUIDE.md#nhập-và-xuất-bảng-tag-csv).
+---
 
-### Xuất ứng dụng khác bằng Builder
-
-```powershell
-$base = (Resolve-Path .\artifacts\sdk).Path
-& "$base\Desktop\DBI.Controller.Builder.exe" `
-  "$base\Samples\DemoProject\DemoProject.dbiproj" "$base\Runtime" `
-  .\day-chuyen.zip .\day-chuyen-setup.exe .\day-chuyen.dbiplc .\day-chuyen.dbisrc
-
-# Khôi phục nguồn vào thư mục chưa tồn tại
-& "$base\Desktop\DBI.Controller.Builder.exe" --restore .\day-chuyen.dbisrc .\day-chuyen-restored
-```
-
-Có thể chỉ định một hoặc nhiều đầu ra. Chỉ đầu ra bộ cài `.exe` cần Inno Setup. EXE trong ZIP dùng các DLL và `boot.dbiplc` đi kèm. Không tách riêng EXE khi bàn giao. Dùng **Ctrl+Shift+S** để [sao lưu bộ nguồn kỹ thuật](docs/STUDIO-USER-GUIDE.md#sao-lưu-và-khôi-phục-mã-nguồn) khi cần sửa mã sau bàn giao. Kiểm soát quyền truy cập tệp `.dbisrc` và sao lưu riêng dữ liệu Runtime.
-
-### Quản lý driver
-
-`libs\` chứa 8 DLL của DBI.Drivers gồm Core, Modbus, Delta.PLC, Omron, Siemens, McProtocol, Mitsubishi và Keyence cùng `SHA256SUMS.txt`. Adapter trong `Drivers\` chỉ tham chiếu DLL nội bộ của repo. Factory I/O dùng DLL Modbus. Mitsubishi FX5U và KEYENCE KV-8000 dùng API thanh ghi của DBI.Drivers, với cổng TCP khai báo theo cấu hình PLC. Simulation hoạt động cục bộ. Khi thay đổi giao thức, build repo DBI.Drivers riêng, chạy `.\scripts\sync-driver-libs.ps1 -Source ..\DBI.Drivers`, kiểm tra DLL và bản băm rồi chạy lại kiểm thử tích hợp. Build thường ngày chỉ cần repo này.
-
-Xem [cơ sở thiết kế và tài liệu hãng](docs/PLATFORM-RESEARCH.md) cùng [thành phần đi kèm](docs/THIRD-PARTY.md). Các tài liệu BRIEF, DESIGN và specs ghi lại thiết kế ban đầu.
+Phát triển bởi **DBI** · [dbivn.com](https://dbivn.com)
