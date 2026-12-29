@@ -1,3 +1,11 @@
+<p align="center">
+  <img src="docs/images/hero.svg" alt="DBI.SoftPLC" width="100%">
+</p>
+
+<p align="center"><img alt="WPF · .NET 10" src="https://img.shields.io/badge/WPF%20·%20.NET%2010-512BD4?style=for-the-badge&logo=dotnet&logoColor=white"> <img alt="Windows x64" src="https://img.shields.io/badge/Windows%20x64-0078D4?style=for-the-badge&logo=windows&logoColor=white"> <img alt="C# SoftPLC" src="https://img.shields.io/badge/C#%20SoftPLC-0B1F4B?style=for-the-badge"> <img alt="Modbus · S7 · MC" src="https://img.shields.io/badge/Modbus%20·%20S7%20·%20MC-F59E0B?style=for-the-badge"></p>
+
+---
+
 # DBI.SoftPLC
 
 **Bộ công cụ SoftPLC trên Windows: lập trình điều khiển bằng C#, chạy chu kỳ quét thời gian thực mềm, quan sát I/O trực tiếp và đóng gói chương trình bàn giao cho máy vận hành.**
@@ -8,6 +16,20 @@ DBI.SoftPLC gồm bốn thành phần phối hợp:
 - **Runtime** — tiến trình chạy độc lập, thực thi chương trình theo chu kỳ, giao tiếp thiết bị, lưu dữ liệu và phục vụ Panel/Studio qua Named Pipe cục bộ.
 - **Builder** — xuất dự án thành gói bàn giao (ZIP, bộ cài EXE, chương trình `.dbiplc`, bộ nguồn `.dbisrc`).
 - **Panel** — giao diện vận hành gọn nhẹ cho ứng dụng đã xuất: RUN/STOP, tín hiệu, thiết bị, nhật ký.
+
+## Giao diện
+
+<p align="center"><img src="docs/images/softplc-editor.png" alt="DBI.SoftPLC Studio — trình soạn C# và bảng tag" width="100%"></p>
+
+<p align="center"><em>DBI.SoftPLC Studio — trình soạn C# và bảng tag</em></p>
+
+<p align="center"><img src="docs/images/softplc-dashboard.png" alt="DBI.SoftPLC Panel — bảng vận hành" width="100%"></p>
+
+<p align="center"><em>DBI.SoftPLC Panel — bảng vận hành</em></p>
+
+<p align="center"><img src="docs/images/softplc-panel.png" alt="DBI.SoftPLC — đồ thị tín hiệu và nhật ký" width="100%"></p>
+
+<p align="center"><em>DBI.SoftPLC — đồ thị tín hiệu và nhật ký</em></p>
 
 ## Tính năng nổi bật
 
